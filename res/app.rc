@@ -1,0 +1,32 @@
+#include <winver.h>
+#include "../src/version.h"
+
+1 ICON "Diguin.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION DIGUIN_MAJOR,DIGUIN_MINOR,DIGUIN_PATCH,0
+PRODUCTVERSION DIGUIN_MAJOR,DIGUIN_MINOR,DIGUIN_PATCH,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041604B0"
+        BEGIN
+            VALUE "CompanyName", "Diguin"
+            VALUE "FileDescription", "Diguin Desktop"
+            VALUE "FileVersion", DIGUIN_VERSION
+            VALUE "InternalName", "Diguin"
+            VALUE "OriginalFilename", "Diguin.exe"
+            VALUE "ProductName", "Diguin Desktop 2"
+            VALUE "ProductVersion", DIGUIN_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x416, 1200
+    END
+END

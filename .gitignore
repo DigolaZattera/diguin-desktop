@@ -1,0 +1,5 @@
+build/
+dist/
+proto/
+*.log
+.vs/

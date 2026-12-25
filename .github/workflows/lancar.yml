@@ -1,0 +1,32 @@
+# Ao receber uma etiqueta "v2.1.1", compila o Diguin e publica a versão nas Releases.
+# É de lá que o atualizador de quem já tem o Diguin busca a versão nova.
+name: Lançar versão
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  lancar:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        shell: cmd
+        run: build.cmd release
+      - name: Preparar os arquivos da versão
+        shell: pwsh
+        run: ./ferramentas/preparar.ps1 -Etiqueta $env:GITHUB_REF_NAME
+      - name: Publicar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # nasce como rascunho e só aparece quando os dois arquivos já subiram
+          gh release create $env:GITHUB_REF_NAME dist/Diguin.exe dist/atualizacao.txt --verify-tag --draft --title "Diguin $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file dist/novidades.md
+          if ($LASTEXITCODE) { exit 1 }
+          gh release edit $env:GITHUB_REF_NAME --draft=false --latest
+          if ($LASTEXITCODE) { exit 1 }

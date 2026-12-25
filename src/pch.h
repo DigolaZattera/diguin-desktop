@@ -1,0 +1,87 @@
+// Diguin Desktop 2 — cabeçalho pré-compilado
+#pragma once
+
+#include <sdkddkver.h>
+#include <unknwn.h>
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <shlwapi.h>
+#include <shellscalingapi.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <propsys.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
+#include <psapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <powrprof.h>
+#include <appmodel.h>
+#include <winver.h>
+#include <tlhelp32.h>
+#include <audiopolicy.h>
+#include <winsock2.h>
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+#include <wlanapi.h>
+#include <netlistmgr.h>
+#include <physicalmonitorenumerationapi.h>
+#include <highlevelmonitorconfigurationapi.h>
+
+#include <d3d11_4.h>
+#include <dxgi1_4.h>
+#include <d2d1_3.h>
+#include <d2d1_3helper.h>
+#include <d2d1effects_2.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <DispatcherQueue.h>
+
+#undef GetCurrentTime
+#undef small
+
+#include <winrt/base.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Composition.h>
+#include <winrt/Windows.UI.Composition.Desktop.h>
+#include <winrt/Windows.Graphics.h>
+#include <winrt/Windows.Graphics.DirectX.h>
+#include <winrt/Windows.Graphics.Effects.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Devices.Radios.h>
+
+#include <windows.ui.composition.interop.h>
+#include <windows.graphics.effects.interop.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdint>
+#include <cwchar>
+#include <cwctype>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
