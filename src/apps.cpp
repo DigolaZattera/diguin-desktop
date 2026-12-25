@@ -449,6 +449,16 @@ void launch(const std::wstring& item, bool admin)
         execute(item.substr(4), L"", L"", false);
 }
 
+void reveal(const std::wstring& path)
+{
+    util::taskWorker().run([path] {
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        if (FAILED(SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr)) || !pidl) return;
+        SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+        CoTaskMemFree(pidl);
+    });
+}
+
 void openPath(const std::wstring& pathOrUri, const std::wstring& args) { execute(pathOrUri, args, L"", false); }
 
 void openLocation(const std::wstring& item)

@@ -261,7 +261,9 @@ protected:
     bool open_ = false;
     bool closing_ = false;
     int generation_ = 0;
+    float fitScale(HMONITOR mon, float wDip, float hDip); // escala que faz o painel caber na tela
     float wDip_ = 0, hDip_ = 0;
+    float fit_ = 1;
     float panelX_ = 0, panelY_ = 0, panelW_ = 0, panelH_ = 0; // px, coordenadas de tela
     float margin_ = 0;
     bool anchoredAbove_ = false;

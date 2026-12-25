@@ -998,13 +998,21 @@ void emerge(HWND h, const RECT& r, const std::wstring& app)
     // aconteça o que acontecer com a animação, a janela volta
     util::after(kEmergeMs + 400, [h] { unhide(h); });
     if (!f) return unhide(h);
+    if (!hidden)
+    {
+        // a janela continua à vista: uma cópia por cima pareceria outra janela abrindo
+        f->finish();
+        unmute(h);
+        util::log(L"animação: abrir %s ficou com a do Windows", app.c_str());
+        return;
+    }
     f->run(true, kEmergeMs, kEmerge, [h] {
         unhide(h);
         util::after(45, [h] {
             if (Flight* f = flightOf(h)) f->finish();
         });
     });
-    util::log(L"animação: abrir %s (%s%s)", app.c_str(), f->exact() ? L"do ícone" : L"do meio", hidden ? L"" : L", janela à vista");
+    util::log(L"animação: abrir %s (%s%s)", app.c_str(), f->exact() ? L"do ícone" : L"do meio", L"");
 }
 
 } // namespace

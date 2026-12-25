@@ -19,6 +19,7 @@
 #include "launchpad.h"
 #include "panels.h"
 #include "prefs.h"
+#include "report.h"
 #include "shell.h"
 #include "spotlight.h"
 #include "sys.h"
@@ -128,6 +129,12 @@ void parseArgs()
         else if (auto v = value(L"--monitor")) g_options.monitor = _wtoi(v->c_str());
         else if (auto v2 = value(L"--dock-lift")) g_options.dockLift = _wtoi(v2->c_str());
         else if (auto v3 = value(L"--bar-drop")) g_options.barDrop = _wtoi(v3->c_str());
+        else if (auto v9 = value(L"--scale")) g_options.scale = (float)_wtof(v9->c_str());
+        else if (auto v10 = value(L"--screen"))
+        {
+            auto wh = util::split(*v10, L'x');
+            if (wh.size() == 2) g_options.screen = { _wtoi(wh[0].c_str()), _wtoi(wh[1].c_str()) };
+        }
         else if (auto v4 = value(L"--exit-after")) g_options.exitAfterMs = _wtoi(v4->c_str());
         else if (auto v5 = value(L"--backdrop")) g_launch.backdrop = *v5;
         else if (auto v6 = value(L"--watchdog")) g_launch.watchdog = *v6;
@@ -215,7 +222,7 @@ void syncTray()
         tray::shutdown();
 }
 
-void showStartTip()
+void showTip(const wchar_t* tip)
 {
     // no primeiro monitor que não esteja ocupado por um app em tela cheia
     HMONITOR mon = nullptr;
@@ -231,11 +238,15 @@ void showStartTip()
     LONG cx = (rc.left + rc.right) / 2;
     LONG y = rc.top + (LONG)((cfg().barEnabled ? cfg().barHeight : 0) * sc) + g_options.barDrop;
     RECT anchor{ cx - 1, y, cx + 1, y + (LONG)(4 * sc) };
-    const wchar_t* tip = cfg().dockEnabled && cfg().dockHide != 0
-                             ? L"Tudo pronto!  Alt + Espaço abre a busca  ·  o mouse na borda de baixo traz o Dock  ·  botão direito mostra as opções"
-                             : L"Tudo pronto!  Alt + Espaço abre a busca  ·  botão direito na barra e no Dock mostra as opções";
     ui::showHint(tip, anchor, false, 900.f);
     util::after(11000, [] { ui::hideHint(); });
+}
+
+void showStartTip()
+{
+    showTip(cfg().dockEnabled && cfg().dockHide != 0
+                ? L"Tudo pronto!  Alt + Espaço abre a busca  ·  o mouse na borda de baixo traz o Dock  ·  botão direito mostra as opções"
+                : L"Tudo pronto!  Alt + Espaço abre a busca  ·  botão direito na barra e no Dock mostra as opções");
 }
 
 void startShell()
@@ -273,6 +284,7 @@ void startShell()
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     });
     if (g_launch.fresh) util::after(1700, [] { showStartTip(); });
+    if (g_launch.recovered) util::after(2500, [] { showTip(L"O Diguin travou e reabriu sozinho  ·  conte o que houve em Preferências › Sobre › Relatar um problema"); });
 }
 
 void stopShell()
@@ -515,12 +527,27 @@ void command(const std::wstring& cmd)
     }
     else if (!g_options.dev)
         return; // o resto são comandos de teste
+    else if (cmd == L"report")
+        util::log(L"relato: %s", report::create(util::dataDir()).c_str());
+    else if (cmd == L"report:ask")
+        report::ask();
+    else if (cmd == L"old:remove")
+        shell::removeOldDiguin([](const std::wstring& e) { util::log(L"antigo: [%s] sobrou=%d", e.c_str(), shell::oldDiguinPresent() ? 1 : 0); });
     else if (cmd == L"update:check")
         update::check(false);
     else if (cmd == L"update:install")
         update::install();
     else if (cmd == L"update:ask")
         update::ask();
+    else if (cmd == L"selftest:previous")
+    {
+        // instala por cima de outra versão deixada na pasta de teste
+        shell::useTestIdentity();
+        std::wstring error;
+        bool ok = shell::install(error);
+        util::log(L"autoteste anterior: ok=%d guardada=[%s]", ok ? 1 : 0, shell::previousVersion().c_str());
+        util::log(L"autoteste anterior: limpo=%d", shell::removeTestInstall() ? 1 : 0);
+    }
     else if (cmd == L"selftest:install")
     {
         // testes: instala (no ambiente isolado de quem roda o teste) e relata

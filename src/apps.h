@@ -34,6 +34,7 @@ std::wstring pathOf(const std::wstring& item); // caminho no disco, quando exist
 
 void launch(const std::wstring& item, bool admin = false);
 void openLocation(const std::wstring& item);
+void reveal(const std::wstring& path); // mostra o arquivo selecionado no Explorador
 void openPath(const std::wstring& pathOrUri, const std::wstring& args = L"");
 
 // Ícones: `icon` devolve o que já estiver em cache e, se faltar, carrega em

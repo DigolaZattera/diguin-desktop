@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "prefs.h"
+#include "report.h"
 #include "app.h"
 #include "apps.h"
 #include "config.h"
@@ -183,6 +184,9 @@ public:
     void show(int page)
     {
         page_ = std::clamp(page, 0, 5);
+        if (!oldBusy_) old_ = shell::oldDiguinPresent();
+        oldError_.clear();
+        previous_ = shell::runningInstalled() ? shell::previousVersion() : L"";
         autostart_ = autostartEnabled();
         if (isOpen())
         {
@@ -546,7 +550,7 @@ protected:
         ui.text(L"Versão " + update::current() + L"  ·  barra, Dock, Spotlight e Launchpad em vidro", Rect{ hero.x + ui.px(84), hero.y + ui.px(40), hero.w - ui.px(90), ui.px(20) }, 12.5f, th.text2);
 
         f.title(L"Atualizações");
-        f.begin(2);
+        f.begin(previous_.empty() ? 2 : 3);
         {
             using S = update::State;
             S s = update::state();
@@ -580,6 +584,17 @@ protected:
             cfg().updateCheck = !cfg().updateCheck;
             changed();
         }
+        if (!previous_.empty())
+        {
+            Rect r = f.next();
+            f.label(r, L"Voltar para a versão " + previous_, L"Se algo parou de funcionar depois de atualizar.", 150);
+            if (ui.button(Rect{ r.r() - ui.px(132), r.cy() - ui.px(14), ui.px(132), ui.px(28) }, ID("a-back"), L"Voltar…", 0))
+                ui::confirm(L"Voltar para a versão " + previous_ + L"?", L"O Diguin fecha e reabre em alguns segundos. Suas preferências continuam.", L"Voltar", false, [] {
+                    cfg().updateSeen = update::current(); // não avisa de novo sobre a versão de que a pessoa saiu
+                    saveConfigNow();
+                    shell::goBack();
+                });
+        }
 
         f.title(L"Consumo agora");
         f.begin(1);
@@ -598,16 +613,44 @@ protected:
         if (ui.button(Rect{ buttons.x + 2 * (bw + ui.px(10)), buttons.y, bw, buttons.h }, ID("a-quit"), L"Encerrar o Diguin", 0))
             ui::confirm(L"Encerrar o Diguin Desktop?", L"A barra de tarefas do Windows volta ao normal.", L"Encerrar", false, [] { app::quit(); });
 
-        if (shell::oldAutostartSaved())
+        auto side = [&](const Rect& r, uint32_t id, const wchar_t* text) { return ui.button(Rect{ r.r() - ui.px(132), r.cy() - ui.px(14), ui.px(132), ui.px(28) }, id, text, 0); };
+
+        f.title(L"Ajuda");
+        f.begin(1);
         {
-            f.title(L"Diguin Desktop antigo");
-            f.begin(1);
             Rect r = f.next();
-            f.label(r, L"Desativado na inicialização do Windows", L"Ele continua instalado; só não abre mais sozinho.", 150);
-            if (ui.button(Rect{ r.r() - ui.px(132), r.cy() - ui.px(14), ui.px(132), ui.px(28) }, ID("a-old"), L"Reativar", 0))
+            f.label(r, L"Relatar um problema", L"Cria um arquivo com o que ajuda a descobrir o defeito.", 150);
+            if (side(r, ID("a-report"), L"Criar arquivo…")) report::ask();
+        }
+
+        if (old_)
+        {
+            bool saved = shell::oldAutostartSaved();
+            f.title(L"Diguin Desktop antigo");
+            f.begin(saved ? 2 : 1);
+            Rect r = f.next();
+            f.label(r, L"Remover do computador", oldError_.empty() ? L"O programa vai para a Lixeira. Seu papel de parede fica." : oldError_, 150);
+            if (side(r, ID("a-old-remove"), oldBusy_ ? L"Removendo…" : L"Remover…") && !oldBusy_)
+                ui::confirm(L"Remover o Diguin Desktop antigo?", L"Ele fecha, para de abrir com o Windows e o programa vai para a Lixeira.\n\nEste Diguin e o seu papel de parede não mudam.", L"Remover", false, [this] {
+                    oldBusy_ = true;
+                    oldError_.clear();
+                    invalidate();
+                    shell::removeOldDiguin([this](const std::wstring& error) { // a janela vive até o app sair
+                        oldBusy_ = false;
+                        oldError_ = error;
+                        old_ = shell::oldDiguinPresent();
+                        invalidate();
+                    });
+                });
+            if (saved)
             {
-                shell::restoreOldAutostart();
-                invalidate();
+                Rect b = f.next();
+                f.label(b, L"Voltar a abrir com o Windows", L"Ele está desativado na inicialização.", 150);
+                if (side(b, ID("a-old"), L"Reativar"))
+                {
+                    shell::restoreOldAutostart();
+                    invalidate();
+                }
             }
         }
 
@@ -628,6 +671,9 @@ protected:
 
     int page_ = 0;
     bool autostart_ = false;
+    bool old_ = false, oldBusy_ = false; // Diguin antigo neste computador
+    std::wstring oldError_;
+    std::wstring previous_; // versão para a qual dá para voltar
     float scroll_[6]{};
     float contentH_[6]{};
     float memMb_ = 0, cpuPct_ = 0;
@@ -761,7 +807,7 @@ protected:
             choice_.cursors = !choice_.cursors;
             invalidate();
         }
-        if (old_ && f.toggle(ID("w-old"), L"Substituir o Diguin Desktop antigo", L"Fecha o antigo e tira ele da inicialização. Dá para desfazer depois.", choice_.replaceOld) && !busy_)
+        if (old_ && f.toggle(ID("w-old"), L"Substituir o Diguin Desktop antigo", L"Fecha o antigo e tira ele da inicialização. Depois dá para remover.", choice_.replaceOld) && !busy_)
         {
             choice_.replaceOld = !choice_.replaceOld;
             invalidate();

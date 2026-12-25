@@ -1,0 +1,26 @@
+# Abre o Diguin num Windows da geração do 10 (Server 2022) e fotografa as telas.
+name: Conferir no Windows 10
+on:
+  push:
+    branches: ['conferir/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  conferir:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        shell: cmd
+        run: build.cmd
+      - name: Abrir e fotografar
+        shell: powershell
+        run: ./ferramentas/conferir.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas
+          path: conferir/
+          retention-days: 7

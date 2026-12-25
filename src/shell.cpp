@@ -406,10 +406,10 @@ void writeCrash(DWORD code, void* address)
     if (h == INVALID_HANDLE_VALUE) return;
     SYSTEMTIME st;
     GetLocalTime(&st);
-    char line[256];
+    char line[300];
     auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     auto addr = reinterpret_cast<uintptr_t>(address);
-    int n = wsprintfA(line, "%04d-%02d-%02d %02d:%02d:%02d  codigo=%08X  endereco=%p  base=%p  deslocamento=%08X\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, code, address,
+    int n = wsprintfA(line, "%04d-%02d-%02d %02d:%02d:%02d  versao=" DIGUIN_VERSION "  codigo=%08X  endereco=%p  base=%p  deslocamento=%08X\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, code, address,
                       reinterpret_cast<void*>(base), (unsigned)(addr >= base ? addr - base : 0));
     DWORD written = 0;
     WriteFile(h, line, (DWORD)n, &written, nullptr);
@@ -661,6 +661,39 @@ std::wstring installDir() { return util::knownFolder(FOLDERID_UserProgramFiles) 
 std::wstring installedExe() { return installDir() + L"\\Diguin.exe"; }
 bool runningInstalled() { return util::iequals(util::exePath(), installedExe()); }
 
+std::wstring previousExe() { return installDir() + L"\\Diguin-anterior.exe"; }
+
+std::wstring fileVersion(const std::wstring& exe)
+{
+    DWORD z = 0, size = GetFileVersionInfoSizeW(exe.c_str(), &z);
+    std::vector<BYTE> data(size);
+    VS_FIXEDFILEINFO* f = nullptr;
+    UINT len = 0;
+    if (!size || !GetFileVersionInfoW(exe.c_str(), 0, size, data.data()) || !VerQueryValueW(data.data(), L"\\", (void**)&f, &len) || !f) return {};
+    return util::format(L"%u.%u.%u", HIWORD(f->dwProductVersionMS), LOWORD(f->dwProductVersionMS), HIWORD(f->dwProductVersionLS));
+}
+
+std::wstring previousVersion()
+{
+    std::wstring v = fileVersion(previousExe());
+    return v == fileVersion(util::exePath()) ? L"" : v;
+}
+
+bool goBack()
+{
+    if (previousVersion().empty()) return false;
+    return launchDetached(previousExe(), L"--update" + carriedArgs());
+}
+
+// Antes de trocar de versão, guarda a que está instalada.
+void keepPrevious(const std::wstring& self, const std::wstring& target)
+{
+    std::wstring now = fileVersion(target);
+    // voltando: quem está sendo instalada é a própria cópia guardada
+    if (now.empty() || now == fileVersion(self) || util::iequals(self, previousExe())) return;
+    if (!CopyFileW(target.c_str(), previousExe().c_str(), FALSE)) util::log(L"instalação: não foi possível guardar a versão %s (%u)", now.c_str(), GetLastError());
+}
+
 bool install(std::wstring& error)
 {
     std::wstring dir = installDir(), target = installedExe(), self = util::exePath();
@@ -672,6 +705,7 @@ bool install(std::wstring& error)
     if (!util::iequals(self, target))
     {
         SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+        keepPrevious(self, target);
         if (!CopyFileW(self.c_str(), target.c_str(), FALSE))
         {
             // a cópia anterior pode estar em uso: tira do caminho e tenta de novo
@@ -883,6 +917,7 @@ bool removeTestInstall()
     std::wstring dir = installDir();
     DeleteFileW((dir + L"\\Diguin.exe").c_str());
     DeleteFileW((dir + L"\\Diguin.exe.antigo").c_str());
+    DeleteFileW(previousExe().c_str());
     RemoveDirectoryW(dir.c_str());
     return !util::dirExists(dir) && !util::fileExists(shortcutPath());
 }
@@ -934,6 +969,52 @@ void disableOldAutostart()
     util::regDeleteValue(HKEY_CURRENT_USER, kRunKey, kOldRunName);
 }
 
+// Pasta do programa antigo, só se for ele mesmo.
+std::wstring oldDiguinDir()
+{
+    std::wstring dir = util::knownFolder(FOLDERID_UserProgramFiles) + L"\\Diguin Desktop";
+    if (app::options().dev) // testes: uma pasta de mentira
+    {
+        wchar_t over[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableW(L"DIGUIN_OLD_DIR", over, ARRAYSIZE(over));
+        if (n == 0 || n >= ARRAYSIZE(over)) return {};
+        dir = over;
+    }
+    return util::fileExists(dir + L"\\Diguin Desktop.exe") ? dir : L"";
+}
+
+bool oldDiguinPresent() { return !oldDiguinDir().empty() || oldDiguinRunning() || oldAutostartPresent() || oldAutostartSaved(); }
+
+void removeOldDiguin(std::function<void(const std::wstring&)> done)
+{
+    closeOldDiguin([done](bool closed) {
+        if (!closed) return done(L"O Diguin antigo não fechou. Encerre-o e tente de novo.");
+        // a pasta de dados dele fica: o papel de parede em uso pode estar lá
+        std::wstring dir = oldDiguinDir();
+        util::taskWorker().run([done, dir] {
+            bool ok = true;
+            if (!dir.empty())
+            {
+                std::wstring from = dir;
+                from.push_back(L'\0'); // a lista termina com dois zeros
+                SHFILEOPSTRUCTW op{};
+                op.wFunc = FO_DELETE;
+                op.pFrom = from.c_str();
+                op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+                ok = SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted && !util::dirExists(dir);
+            }
+            util::post([done, ok] {
+                util::log(L"shell: Diguin antigo %s", ok ? L"removido" : L"não pôde ser removido");
+                if (!ok) return done(L"Alguns arquivos estão em uso. Reinicie o computador e tente de novo.");
+                if (!app::options().dev) util::regDeleteValue(HKEY_CURRENT_USER, kRunKey, kOldRunName);
+                cfg().oldDiguinRun.clear();
+                saveConfigNow();
+                done(L"");
+            });
+        });
+    });
+}
+
 void forgetOldDiguin()
 {
     auto& c = cfg();
@@ -953,8 +1034,11 @@ void forgetOldDiguin()
         if (raw.find(L"\\DiguinDesktop\\Visual\\Ponteiros\\") != std::wstring::npos && !util::fileExists(util::expandEnv(raw.substr(2))))
         {
             for (auto& [n, r] : c.cursorsPrev)
-                if (n == L"(esquema)") r = L"s|";
-            changed = true;
+                if (n == L"(esquema)" && r != L"s|")
+                {
+                    r = L"s|";
+                    changed = true;
+                }
             break;
         }
     if (!changed) return;
@@ -1046,6 +1130,16 @@ int runWatchdog(const wchar_t* arg)
             {
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
+            }
+        }
+        else if (!GetSystemMetrics(SM_SHUTTINGDOWN) && runningInstalled() && !previousVersion().empty())
+        {
+            // não para em pé logo depois de uma atualização: a saída não pode depender da própria janela dele
+            std::wstring v = previousVersion();
+            if (MessageBoxW(nullptr, (L"O Diguin fechou logo depois de abrir.\n\nVoltar para a versão " + v + L", que funcionava antes?").c_str(), L"Diguin Desktop 2", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES)
+            {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                goBack();
             }
         }
     }

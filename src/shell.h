@@ -29,6 +29,9 @@ void showDesktop();
 std::wstring installDir();
 std::wstring installedExe();
 bool runningInstalled();
+std::wstring previousExe();     // cópia guardada da versão de antes da última atualização
+std::wstring previousVersion(); // vazio se não há para onde voltar
+bool goBack();                  // troca pela versão anterior e reabre
 bool install(std::wstring& error); // copia o executável, cria o atalho e o registro de desinstalação
 int uninstall();                   // fluxo de "Diguin.exe --uninstall"
 // Abre um programa fora da árvore de processos atual (como se o usuário tivesse clicado nele).
@@ -39,6 +42,8 @@ std::wstring carriedArgs();                    // opções que a próxima instâ
 // ---- Diguin Desktop antigo ----
 void forgetOldDiguin(); // foi removido do computador: nada mais a devolver para ele
 bool oldDiguinRunning();
+bool oldDiguinPresent();     // há arquivos ou inicialização do antigo neste computador
+void removeOldDiguin(std::function<void(const std::wstring& error)> done); // fecha, desativa e manda o programa para a Lixeira
 void closeOldDiguin(std::function<void(bool closed)> done);
 bool oldAutostartPresent(); // o antigo ainda inicia junto com o Windows
 void disableOldAutostart(); // guarda o comando nas preferências e tira da inicialização

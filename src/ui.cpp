@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ui.h"
+#include "app.h"
 #include "util.h"
 #include "config.h"
 
@@ -18,6 +19,7 @@ void setTestMode(bool on) { g_testMode = on; }
 
 float scaleForMonitor(HMONITOR mon)
 {
+    if (app::options().scale > 0) return app::options().scale; // testes
     UINT dx = 96, dy = 96;
     if (mon && SUCCEEDED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy)) && dx > 0) return dx / 96.0f;
     return 1.0f;
@@ -28,7 +30,13 @@ float scaleForPoint(POINT pt) { return scaleForMonitor(MonitorFromPoint(pt, MONI
 RECT monitorRect(HMONITOR mon, bool work)
 {
     MONITORINFO mi{ sizeof(mi) };
-    if (mon && GetMonitorInfoW(mon, &mi)) return work ? mi.rcWork : mi.rcMonitor;
+    if (mon && GetMonitorInfoW(mon, &mi))
+    {
+        RECT r = work ? mi.rcWork : mi.rcMonitor;
+        if (SIZE s = app::options().screen; s.cx > 0) // testes: finge uma tela menor
+            r = { mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.left + s.cx, mi.rcMonitor.top + s.cy };
+        return r;
+    }
     return RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
 }
 
@@ -817,7 +825,7 @@ void Panel::openAt(HMONITOR mon, float x, float y, float w, float h, wfn::float2
     generation_++;
     closing_ = false;
     monitor_ = mon;
-    float sc = scaleForMonitor(mon);
+    float sc = scaleForMonitor(mon) * fit_;
     x = std::round(x);
     y = std::round(y);
     w = std::round(w);
@@ -892,7 +900,7 @@ void Panel::openAnchored(const RECT& anchor, int align, bool above, float wDip, 
 {
     POINT center{ (anchor.left + anchor.right) / 2, (anchor.top + anchor.bottom) / 2 };
     HMONITOR mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-    float sc = scaleForMonitor(mon);
+    float sc = fitScale(mon, wDip, hDip);
     float w = std::round(wDip * sc), h = std::round(hDip * sc), gap = std::round(gapDip * sc);
     float x = align == 0 ? (float)anchor.left : (align == 1 ? (float)center.x - w / 2 : (float)anchor.right - w);
     float y = above ? (float)anchor.top - gap - h : (float)anchor.bottom + gap;
@@ -907,6 +915,18 @@ void Panel::openAnchored(const RECT& anchor, int align, bool above, float wDip, 
     openAt(mon, x, y, w, h, { fx, above ? 1.f : 0.f });
 }
 
+// Telas pequenas com escala alta (1366x768 a 125%, por exemplo): o painel encolhe por igual
+// em vez de deixar botões para fora.
+float Panel::fitScale(HMONITOR mon, float wDip, float hDip)
+{
+    float sc = scaleForMonitor(mon);
+    RECT wa = monitorRect(mon, true);
+    float pad = 16 * sc;
+    float room = std::min(((wa.right - wa.left) - pad) / std::max(1.f, wDip * sc), ((wa.bottom - wa.top) - pad) / std::max(1.f, hDip * sc));
+    fit_ = std::clamp(room, 0.5f, 1.f);
+    return sc * fit_;
+}
+
 void Panel::openCentered(HMONITOR mon, float wDip, float hDip, float yFraction)
 {
     if (!mon)
@@ -915,7 +935,7 @@ void Panel::openCentered(HMONITOR mon, float wDip, float hDip, float yFraction)
         GetCursorPos(&pt);
         mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     }
-    float sc = scaleForMonitor(mon);
+    float sc = fitScale(mon, wDip, hDip);
     float w = std::round(wDip * sc), h = std::round(hDip * sc);
     RECT wa = monitorRect(mon, true);
     float x = (float)wa.left + ((wa.right - wa.left) - w) / 2;

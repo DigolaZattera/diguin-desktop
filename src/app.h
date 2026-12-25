@@ -15,6 +15,8 @@ struct Options
     int monitor = -1;          // restringe a um monitor (índice) nos testes
     int dockLift = 0;          // eleva o dock em px (testes lado a lado com outra barra)
     int barDrop = 0;           // desce a barra em px (idem)
+    float scale = 0;           // finge outra escala de tela (testes)
+    SIZE screen{};             // finge uma tela deste tamanho (testes)
     int exitAfterMs = 0;       // encerra sozinho (testes)
     bool log = false;
 };
