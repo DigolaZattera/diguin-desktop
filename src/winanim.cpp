@@ -6,6 +6,8 @@
 #include "gfx.h"
 #include "ui.h"
 #include "util.h"
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 
 #include <servprov.h>
 
@@ -44,17 +46,19 @@ struct __declspec(uuid("1841C6D7-4F9D-42C0-AF41-8747538F10E5")) IApplicationView
 const wchar_t* kHiddenProp = L"DiguinDesktop.Oculta";
 com_ptr<IApplicationViewCollection> g_views;
 
+HRESULT connectViews(com_ptr<IApplicationViewCollection>& views)
+{
+    static const CLSID kShell = { 0xC2F03A33, 0x21F5, 0x47FA, { 0xB4, 0xBB, 0x15, 0x63, 0x62, 0xA2, 0xF2, 0x39 } };
+    com_ptr<::IServiceProvider> sp;
+    HRESULT hr = CoCreateInstance(kShell, nullptr, CLSCTX_LOCAL_SERVER, __uuidof(::IServiceProvider), sp.put_void());
+    return FAILED(hr) ? hr : sp->QueryService(__uuidof(IApplicationViewCollection), __uuidof(IApplicationViewCollection), views.put_void());
+}
+
 bool cloak(HWND h, bool on)
 {
     for (int attempt = 0; attempt < 2; ++attempt)
     {
-        if (!g_views)
-        {
-            static const CLSID kShell = { 0xC2F03A33, 0x21F5, 0x47FA, { 0xB4, 0xBB, 0x15, 0x63, 0x62, 0xA2, 0xF2, 0x39 } };
-            com_ptr<::IServiceProvider> sp;
-            if (FAILED(CoCreateInstance(kShell, nullptr, CLSCTX_LOCAL_SERVER, __uuidof(::IServiceProvider), sp.put_void()))) return false;
-            if (FAILED(sp->QueryService(__uuidof(IApplicationViewCollection), __uuidof(IApplicationViewCollection), g_views.put_void()))) return false;
-        }
+        if (!g_views && FAILED(connectViews(g_views))) return false;
         com_ptr<IApplicationView> view;
         HRESULT hr = g_views->GetViewForHwnd(h, view.put());
         if (SUCCEEDED(hr) && view) return SUCCEEDED(view->SetCloak(1, on ? 2 : 0));
@@ -119,6 +123,23 @@ void recoverLocked()
 
 // Atenção: a conversa com o Explorer deixa outros avisos passarem no meio, e eles podem
 // mudar a lista de janelas e de voos. Depois de chamar, pegue os ponteiros de novo.
+// Só a marca de "escondida por nós"; quem esconde é o vigia.
+bool claim(HWND h)
+{
+    if (g_hidden.count(h)) return false;
+    if (!SetPropW(h, kHiddenProp, reinterpret_cast<HANDLE>(1)))
+    {
+        g_lockedHidden.insert(h);
+        if (!writeLocked())
+        {
+            g_lockedHidden.erase(h);
+            return false;
+        }
+    }
+    g_hidden.insert(h);
+    return true;
+}
+
 bool hide(HWND h)
 {
     if (g_hidden.count(h)) return true;
@@ -144,9 +165,161 @@ bool hide(HWND h)
     return true;
 }
 
+// Uma janela nova precisa ser escondida antes de ser vista, e isso é questão de milissegundos: o
+// Explorador demora a cadastrá-la, às vezes a mostra de volta logo depois, e os navegadores a soltam
+// quando querem. Um fio só para isso acompanha cada uma. Regra: se ela já foi vista, não se esconde
+// mais, porque sumir e voltar é justamente a piscada.
+class Catcher
+{
+public:
+    enum Result { Caught, Seen, Stuck }; // segura; já à vista, não mexemos; escondida e o app não a soltou
+    using Done = std::function<void(Result, int recloaks)>;
+
+    void add(HWND h, double shownAt, Done done)
+    {
+        DWORD state = stateOf(h);
+        std::lock_guard lock(m_);
+        items_.push_back({ h, shownAt, (state & DWM_CLOAKED_APP) != 0, false, 0, 0, std::move(done), nullptr });
+        wake_.notify_all();
+    }
+    void start()
+    {
+        if (!thread_.joinable()) thread_ = std::thread([this] { loop(); });
+    }
+    // depois disto o vigia não toca mais na janela
+    void drop(HWND h)
+    {
+        std::lock_guard lock(m_);
+        std::erase_if(items_, [h](const Item& i) { return i.h == h; });
+    }
+    void stop()
+    {
+        {
+            std::lock_guard lock(m_);
+            items_.clear();
+            quit_ = true;
+        }
+        wake_.notify_all();
+        if (thread_.joinable()) thread_.join();
+        quit_ = false;
+    }
+
+private:
+    struct Item
+    {
+        HWND h;
+        double shownAt;
+        bool born;   // o app a criou escondida
+        bool cloaked;
+        double since;
+        int again;
+        Done done;
+        com_ptr<IApplicationView> view;
+    };
+    static DWORD stateOf(HWND h)
+    {
+        DWORD state = 0;
+        DwmGetWindowAttribute(h, DWMWA_CLOAKED, &state, sizeof(state));
+        return state;
+    }
+    void finish(Item& i, Result res)
+    {
+        if (!i.done) return;
+        util::post([done = std::move(i.done), res, again = i.again] { done(res, again); });
+        i.done = nullptr;
+    }
+    // falso: terminou com esta janela
+    bool step(Item& i, com_ptr<IApplicationViewCollection>& views)
+    {
+        double now = util::now();
+        if (!IsWindow(i.h) || !IsWindowVisible(i.h)) return finish(i, Seen), false;
+        DWORD state = stateOf(i.h);
+        if (!i.cloaked)
+        {
+            bool visible = !state;
+            if (visible && (i.born || now - i.shownAt > kUnseen)) return finish(i, Seen), false;
+            if (now - i.shownAt > 4) return finish(i, Seen), false;
+            if (!i.born && now - i.shownAt < kSettled) return true;
+            if (!i.view)
+            {
+                if (!views && FAILED(connectViews(views))) return true;
+                HRESULT hr = views->GetViewForHwnd(i.h, i.view.put());
+                if (hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE) || hr == RPC_E_DISCONNECTED || hr == CO_E_OBJNOTCONNECTED) views = nullptr; // o Explorador reiniciou
+                if (FAILED(hr) || !i.view) return true;
+            }
+            // pode ter aparecido enquanto o Explorador respondia
+            if (i.born && !(stateOf(i.h) & DWM_CLOAKED_APP)) return finish(i, Seen), false;
+            if (FAILED(i.view->SetCloak(1, 2)))
+            {
+                i.view = nullptr;
+                return true;
+            }
+            i.cloaked = true;
+            i.since = now;
+            if (!i.born) finish(i, Caught);
+            return true;
+        }
+        if (!(state & DWM_CLOAKED_SHELL))
+        {
+            ++i.again;
+            i.view->SetCloak(1, 2);
+        }
+        if (i.born && !(state & DWM_CLOAKED_APP)) finish(i, Caught); // o app a soltou: pode animar
+        if (i.done) return now - i.since < 4 || (finish(i, Stuck), false);
+        return now - i.since < 0.06;
+    }
+    void loop()
+    {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        com_ptr<IApplicationViewCollection> views;
+        connectViews(views); // já ligado quando a primeira janela abrir
+        std::unique_lock lock(m_);
+        bool fast = false;
+        while (!quit_)
+        {
+            if (items_.empty())
+            {
+                if (std::exchange(fast, false)) timeEndPeriod(1);
+                wake_.wait(lock, [this] { return quit_ || !items_.empty(); });
+                continue;
+            }
+            if (!std::exchange(fast, true)) timeBeginPeriod(1);
+            std::erase_if(items_, [&](Item& i) { return !step(i, views); });
+            lock.unlock();
+            Sleep(1);
+            lock.lock();
+        }
+        if (fast) timeEndPeriod(1);
+        views = nullptr;
+        lock.unlock();
+        CoUninitialize();
+    }
+    // Medido: o Windows cria a janela transparente e ela só começa a aparecer de 50 a 100 ms depois. Nos
+    // primeiros instantes o Explorador ainda a cadastra e desfaria o nosso esconder, já opaca.
+    static constexpr double kSettled = 0.025;
+    static constexpr double kUnseen = 0.045;
+    std::mutex m_;
+    std::condition_variable wake_;
+    std::vector<Item> items_;
+    std::thread thread_;
+    bool quit_ = false;
+};
+Catcher& g_catcher = *new Catcher; // nunca destruído: o fio pode estar vivo na saída
+
+// Marcada, mas nunca escondida.
+void unclaim(HWND h)
+{
+    if (!g_hidden.erase(h)) return;
+    g_catcher.drop(h);
+    RemovePropW(h, kHiddenProp);
+    if (g_lockedHidden.erase(h)) writeLocked();
+}
+
 void unhide(HWND h)
 {
     if (!g_hidden.erase(h)) return;
+    g_catcher.drop(h);
     bool back = !IsWindow(h) || cloak(h, false);
     if (back) RemovePropW(h, kHiddenProp);
     if (back && g_lockedHidden.erase(h)) writeLocked();
@@ -605,6 +778,7 @@ private:
 std::vector<std::unique_ptr<Flight>> g_flights;
 std::unordered_map<HWND, double> g_pending; // janelas novas ainda invisíveis
 std::unordered_map<HWND, double> g_recent;  // não anima a mesma janela duas vezes seguidas
+std::unordered_map<HWND, double> g_shown;   // quando cada janela apareceu
 unsigned g_shot = 0;
 HWND g_shotFor = nullptr;
 
@@ -980,39 +1154,40 @@ void watchPointer()
 }
 
 // A janela de verdade já existe e está escondida (ou por baixo): a imagem viva cresce até ela.
-void emerge(HWND h, const RECT& r, const std::wstring& app)
+void emerge(HWND h, const RECT& r, const std::wstring& app, int tries = 0)
 {
+    if (!tries) util::after(kEmergeMs + 700, [h] { unhide(h); }); // aconteça o que acontecer, a janela volta
+    mute(h, kEmergeMs + 500);
     Flight* f = launch(h, r, app);
-    if (!f) return;
+    if (!f) return unhide(h);
     if (!f->useThumbnail())
     {
+        // cedo demais: a janela ainda não tem imagem. Espera um pouco, com ela escondida
         f->finish();
+        f->src = nullptr;
+        if (tries >= 12) return unhide(h);
+        util::after(10, [h, app, tries] {
+            if (!IsWindow(h) || !IsWindowVisible(h) || !holding(h)) return unhide(h);
+            emerge(h, frameOf(h), app, tries + 1);
+        });
         return;
     }
     f->toIcon();
     if (!f->exact()) f->toMiddle();
     f->follow = true;
-    mute(h, kEmergeMs + 500);
-    bool hidden = hide(h);
-    f = flightOf(h);
-    // aconteça o que acontecer com a animação, a janela volta
-    util::after(kEmergeMs + 400, [h] { unhide(h); });
-    if (!f) return unhide(h);
-    if (!hidden)
-    {
-        // a janela continua à vista: uma cópia por cima pareceria outra janela abrindo
-        f->finish();
-        unmute(h);
-        util::log(L"animação: abrir %s ficou com a do Windows", app.c_str());
-        return;
-    }
     f->run(true, kEmergeMs, kEmerge, [h] {
         unhide(h);
         util::after(45, [h] {
             if (Flight* f = flightOf(h)) f->finish();
         });
     });
-    util::log(L"animação: abrir %s (%s%s)", app.c_str(), f->exact() ? L"do ícone" : L"do meio", L"");
+    util::log(L"animação: abrir %s (%s)", app.c_str(), f->exact() ? L"do ícone" : L"do meio");
+}
+
+bool eligible(HWND h)
+{
+    LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    return !IsIconic(h) && !wins::isOurs(h) && !wins::isShellWindow(h) && (!(ex & WS_EX_TOOLWINDOW) || (ex & WS_EX_APPWINDOW)) && !GetWindow(h, GW_OWNER);
 }
 
 } // namespace
@@ -1024,6 +1199,7 @@ bool holding(HWND h) { return g_hidden.count(h) != 0; }
 void init()
 {
     pace(50);
+    g_catcher.start();
     recoverLocked();
     EnumWindows(
         [](HWND h, LPARAM) -> BOOL {
@@ -1033,12 +1209,25 @@ void init()
         0);
 }
 
+void shown(HWND h, DWORD tick)
+{
+    if (!enabled() || GetAncestor(h, GA_PARENT) != GetDesktopWindow() || (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_NOACTIVATE) || !eligible(h)) return;
+    double now = util::now();
+    for (auto it = g_shown.begin(); it != g_shown.end();) it = now - it->second > 5 ? g_shown.erase(it) : std::next(it);
+    g_shown[h] = now - (GetTickCount() - tick) / 1000.0;
+    // À vista desde o começo: o Windows a faz surgir do transparente, e escondê-la antes de o Explorador
+    // cadastrá-la só faz ele devolvê-la já opaca. O aviso dele (HSHELL_WINDOWCREATED) chega em seguida.
+    DWORD state = 0;
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &state, sizeof(state));
+    if (state & DWM_CLOAKED_APP) opened(h);
+}
+
 void opened(HWND h)
 {
     if (!enabled() || !IsWindow(h) || holding(h)) return;
     DWORD state = 0;
     DwmGetWindowAttribute(h, DWMWA_CLOAKED, &state, sizeof(state));
-    if (state || !IsWindowVisible(h))
+    if ((state & ~DWM_CLOAKED_APP) || !IsWindowVisible(h))
     {
         double now = util::now();
         for (auto it = g_pending.begin(); it != g_pending.end();) it = now - it->second > 4 ? g_pending.erase(it) : std::next(it);
@@ -1046,10 +1235,10 @@ void opened(HWND h)
         return;
     }
     g_pending.erase(h);
-    LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-    if (IsIconic(h) || wins::isOurs(h) || wins::isShellWindow(h) || ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) || GetWindow(h, GW_OWNER)) return;
+    if (!eligible(h)) return;
     RECT r = frameOf(h);
     if (!worthIt(r) || coversAll(h, r)) return;
+    if (!state && !animatedByWindows(h)) return; // sem moldura, o Windows a mostra de uma vez: já foi vista
     if (Flight* f = flightOf(h))
     {
         if (f->flying && f->follow) return;
@@ -1058,9 +1247,23 @@ void opened(HWND h)
     }
     else if (seenLately(h))
         return;
-    emerge(h, r, wins::appOf(h));
+    if (!claim(h)) return;
+    double shown = g_shown.emplace(h, util::now()).first->second; // sem aviso de "apareceu": conta a partir daqui
+    g_catcher.add(h, shown, [h, shown](Catcher::Result res, int again) {
+        if (!holding(h)) return;
+        RECT r = frameOf(h);
+        std::wstring app = wins::appOf(h);
+        int ms = (int)((util::now() - shown) * 1000);
+        if (res == Catcher::Seen)
+        {
+            util::log(L"animação: abrir %s ficou com a do Windows (%d ms)", app.c_str(), ms);
+            return unclaim(h);
+        }
+        if (res == Catcher::Stuck || !IsWindow(h) || !IsWindowVisible(h) || !enabled() || !worthIt(r) || coversAll(h, r)) return unhide(h);
+        util::log(L"animação: segurei em %d ms (%d de novo)", ms, again);
+        emerge(h, r, app);
+    });
 }
-
 void uncloaked(HWND h)
 {
     // voltando por baixo da capa: o Explorer a mostrou antes da hora
@@ -1069,12 +1272,9 @@ void uncloaked(HWND h)
     if (it == g_pending.end()) return;
     bool fresh = util::now() - it->second < 4;
     g_pending.erase(it);
-    if (fresh) opened(h);
-}
-
-void restored(HWND h)
-{
-    if (!animatedByWindows(h) && wins::get(h)) opened(h);
+    if (!fresh) return;
+    g_shown[h] = util::now(); // só agora ficou à vista
+    opened(h);
 }
 
 void closed(const wins::Win& w)
@@ -1082,6 +1282,7 @@ void closed(const wins::Win& w)
     if (enabled()) hideClosing(w.hwnd);
     g_pending.erase(w.hwnd);
     g_recent.erase(w.hwnd);
+    g_shown.erase(w.hwnd);
     unhide(w.hwnd);
     if (g_shotFor == w.hwnd)
     {
@@ -1359,6 +1560,7 @@ bool restore(HWND h, std::function<void()> act)
 
 void shutdown()
 {
+    g_catcher.stop();
     ++g_shot;
     util::cancel(g_watch);
     g_watch = 0;
@@ -1371,6 +1573,7 @@ void shutdown()
     g_memory = {};
     g_known = {};
     g_pending.clear();
+    g_shown.clear();
     g_views = nullptr;
 }
 

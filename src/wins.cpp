@@ -361,7 +361,7 @@ void scan()
     if (!same) notify(s.changed);
 }
 
-void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD)
+void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD tick)
 {
     auto& s = st();
     if (!s.started) return;
@@ -371,6 +371,9 @@ void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LON
         scan();
         updateActive(hwnd);
         break;
+    case EVENT_OBJECT_SHOW:
+        if (idObject == OBJID_WINDOW && idChild == CHILDID_SELF && hwnd) winanim::shown(hwnd, tick);
+        break;
     case EVENT_SYSTEM_CAPTURESTART:
         winanim::pressed();
         break;
@@ -379,7 +382,6 @@ void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LON
         rescanSoon();
         break;
     case EVENT_SYSTEM_MINIMIZEEND:
-        winanim::restored(hwnd);
         rescanSoon();
         break;
     case EVENT_OBJECT_CLOAKED:
@@ -610,6 +612,7 @@ void init()
     hook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART);
     hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
     hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
+    hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW);
     hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
     apps::onChanged([] {
         // com o catálogo carregado, as janelas podem ser reagrupadas nos apps certos

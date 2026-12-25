@@ -16,10 +16,10 @@ void shutdown();
 void debugPointer(int x, int y);  // testes: finge que o ponteiro está aqui
 
 // ---- avisos do rastreador de janelas ----
+void shown(HWND hwnd, DWORD tick); // acabou de aparecer (tick = hora do aviso do Windows)
 void opened(HWND hwnd);            // janela nova (ou que voltou a aparecer)
 void uncloaked(HWND hwnd);         // apps da Loja nascem invisíveis e aparecem depois
 void closed(const wins::Win& win); // sumiu; `win` é o último estado conhecido
-void restored(HWND hwnd);          // voltou por outro caminho (Alt+Tab, o próprio app)
 void minimizing(HWND hwnd);        // minimizada por ela mesma ou pelo Windows
 void pressed();                    // o mouse apertou algo numa janela de moldura própria
 void moved(HWND hwnd);
