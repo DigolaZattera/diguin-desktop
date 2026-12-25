@@ -32,6 +32,15 @@ mais nova, avisa na tela uma vez e mostra **Atualizar para…** no menu do logo 
 Nada é baixado nem trocado sem clicar. O arquivo só é usado se o tamanho, o SHA‑256 e o número da versão
 baterem com os publicados. As preferências continuam. Dá para desligar a procura em *Preferências › Sobre*.
 
+A versão de antes fica guardada: *Preferências › Sobre › Voltar*. Se a nova fechar logo depois de abrir, o próprio
+Diguin oferece a volta.
+
+## Deu problema?
+
+*Preferências › Sobre › Relatar um problema* cria um arquivo de texto na Área de Trabalho com a versão do Windows,
+as telas, a placa de vídeo, as preferências e o registro do Diguin (que cita apps abertos). O nome do usuário é
+retirado e nada é enviado sozinho.
+
 ## O que tem
 
 **Barra de menus** (topo, em todos os monitores)
@@ -96,8 +105,8 @@ Medido nesta máquina (build de release, barra + Dock + bandeja):
 ## Voltar atrás
 
 - **Encerrar**: menu do logo › Encerrar, ou `Diguin.exe --quit`.
-- **Voltar ao Diguin antigo**: Preferências › Sobre › *Diguin Desktop antigo* › **Reativar** (ele volta a
-  abrir com o Windows; a pasta e os arquivos dele nunca são tocados).
+- **Diguin antigo**: Preferências › Sobre › *Diguin Desktop antigo*. **Remover** manda o programa para a Lixeira (o papel de
+  parede fica); **Reativar** faz ele voltar a abrir com o Windows.
 - **Desinstalar**: Preferências › Sobre, ou *Configurações › Aplicativos › Aplicativos instalados*.
   Apaga só a pasta do programa (e as preferências, se você pedir).
 
@@ -151,5 +160,6 @@ desfoque, saturação, tinta e ruído; sombras, brilhos e animações também s�
 | `winanim.*` | animação das janelas dos outros apps |
 | `cursors.*` | desenho, arquivos `.cur`/`.ani` e troca dos cursores |
 | `update.*`, `version.h` | procura, download e troca de versões |
+| `report.*` | arquivo de "Relatar um problema" |
 | `shell.*` | barra do Windows, atalhos, vigia, instalação |
 | `main.cpp` | entrada, instância única, comandos |

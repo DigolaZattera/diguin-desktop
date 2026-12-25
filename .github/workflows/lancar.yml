@@ -25,8 +25,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # nasce como rascunho e só aparece quando os dois arquivos já subiram
-          gh release create $env:GITHUB_REF_NAME dist/Diguin.exe dist/atualizacao.txt --verify-tag --draft --title "Diguin $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file dist/novidades.md
+          # nasce como rascunho e só aparece quando todos os arquivos já subiram (o .map serve para ler travamentos.log)
+          gh release create $env:GITHUB_REF_NAME dist/Diguin.exe dist/atualizacao.txt build/release/Diguin.map --verify-tag --draft --title "Diguin $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file dist/novidades.md
           if ($LASTEXITCODE) { exit 1 }
           gh release edit $env:GITHUB_REF_NAME --draft=false --latest
           if ($LASTEXITCODE) { exit 1 }
