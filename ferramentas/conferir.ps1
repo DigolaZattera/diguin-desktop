@@ -6,6 +6,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 "$($v.ProductName) $($v.DisplayVersion) build $($v.CurrentBuildNumber).$($v.UBR)"
 "tela: $([Windows.Forms.Screen]::PrimaryScreen.Bounds)  sessao: $((Get-Process -Id $PID).SessionId)  explorer: $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+Start-Transcript (Join-Path $fora "resumo.txt") | Out-Null
 $falhas = 0
 $telas = [ordered]@{ 'inicio' = 'hover:300,40'; 'boas-vindas' = 'welcome'; 'sobre' = 'prefs:5'; 'aparencia' = 'prefs:1'; 'spotlight' = 'spotlight'; 'launchpad' = 'launchpad'; 'central' = 'cc'; 'abrir-janela' = 'win:open:Teste' }
 foreach ($t in $telas.Keys) {
@@ -25,4 +26,5 @@ foreach ($t in $telas.Keys) {
     "== $t"; Get-Content (Join-Path $dados 'diguin.log') -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { "  $_" }
     Copy-Item (Join-Path $dados 'diguin.log') (Join-Path $fora "$t.log") -ErrorAction SilentlyContinue
 }
+Stop-Transcript | Out-Null
 exit $falhas

@@ -5,7 +5,7 @@ on:
     branches: ['conferir/**']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   conferir:
     runs-on: windows-2022
@@ -18,9 +18,11 @@ jobs:
       - name: Abrir e fotografar
         shell: powershell
         run: ./ferramentas/conferir.ps1
-      - uses: actions/upload-artifact@v4
+      - name: Guardar as fotos no ramo "conferido"
         if: always()
-        with:
-          name: telas
-          path: conferir/
-          retention-days: 7
+        shell: bash
+        run: |
+          cd conferir
+          git init -q -b conferido && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "Telas de ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" conferido
