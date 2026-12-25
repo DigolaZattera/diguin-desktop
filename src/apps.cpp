@@ -61,6 +61,8 @@ bool looksLikeDocument(const std::wstring& lowerId)
     return false;
 }
 
+constexpr const wchar_t* kSteamGame = L"steam://rungameid/";
+
 std::vector<App> enumerate()
 {
     std::vector<App> out;
@@ -97,10 +99,16 @@ std::vector<App> enumerate()
         if (!seen.insert(lowId).second) continue;
         a.packaged = a.id.find(L'!') != std::wstring::npos;
         a.exe = util::lower(shellString(item2.get(), PKEY_Link_TargetParsingPath));
+        bool game = util::startsWith(a.exe, kSteamGame); // atalho de jogo criado pela Steam
         std::wstring lowName = util::lower(a.name);
         if (util::startsWith(lowName, L"uninstall") || util::startsWith(lowName, L"desinstalar") || util::startsWith(lowName, L"remover ")) continue;
         if (lowName.find(L"readme") != std::wstring::npos || lowName.find(L"release notes") != std::wstring::npos || lowName.find(L"documentation") != std::wstring::npos) continue;
-        if (!a.packaged)
+        if (game)
+        {
+            a.id = lowId = a.exe;
+            a.exe.clear();
+        }
+        else if (!a.packaged)
         {
             if (util::startsWith(a.exe, L"::"))
                 a.exe.clear(); // item do Shell (Explorador, Painel de Controle, Executar…)
@@ -346,6 +354,50 @@ const App* find(const std::wstring& aumid)
     return it == s.byId.end() ? nullptr : &s.list[it->second];
 }
 
+// Jogos moram dentro da pasta da loja (Steam\steamapps\common\Jogo\...), mas são outro programa.
+// A Steam anota em steamapps\appmanifest_<id>.acf o nome e a pasta de cada um.
+struct SteamGame
+{
+    std::wstring id, name;
+};
+
+SteamGame steamGame(const std::wstring& exePath)
+{
+    SteamGame g;
+    std::wstring low = util::lower(exePath);
+    const std::wstring mark = L"\\steamapps\\common\\";
+    size_t at = low.find(mark);
+    if (at == std::wstring::npos) return g;
+    size_t from = at + mark.size(), to = low.find(L'\\', from);
+    if (to == std::wstring::npos) return g;
+    std::wstring folder = low.substr(from, to - from), dir = exePath.substr(0, at) + L"\\steamapps\\";
+    auto field = [](const std::string& text, const char* key) -> std::wstring {
+        size_t k = text.find(std::string("\"") + key + "\"");
+        if (k == std::string::npos) return L"";
+        size_t a = text.find('"', k + strlen(key) + 2);
+        size_t b = a == std::string::npos ? a : text.find('"', a + 1);
+        return b == std::string::npos ? L"" : util::widen(text.substr(a + 1, b - a - 1));
+    };
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dir + L"appmanifest_*.acf").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return g;
+    do
+    {
+        HANDLE file = CreateFileW((dir + fd.cFileName).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file == INVALID_HANDLE_VALUE) continue;
+        std::string text(4096, '\0'); // os campos ficam no começo
+        DWORD n = 0;
+        ReadFile(file, text.data(), (DWORD)text.size(), &n, nullptr);
+        CloseHandle(file);
+        text.resize(n);
+        if (util::lower(field(text, "installdir")) != folder) continue;
+        g.id = field(text, "appid");
+        g.name = util::trim(field(text, "name"));
+    } while (g.id.empty() && FindNextFileW(h, &fd));
+    FindClose(h);
+    return g;
+}
+
 const App* findByExe(const std::wstring& exePath)
 {
     auto& s = st();
@@ -357,13 +409,21 @@ const App* findByExe(const std::wstring& exePath)
     if (cached != s.exeCache.end()) return cached->second < 0 ? nullptr : &s.list[cached->second];
 
     int found = -1;
-    if (!util::startsWith(low, s.winDir))
+    if (low.find(L"\\steamapps\\") != std::wstring::npos)
+    {
+        // com atalho no menu Iniciar, a janela e o atalho são o mesmo ícone; sem atalho, o jogo vai por conta própria
+        auto g = s.byId.find(kSteamGame + steamGame(exePath).id);
+        if (g != s.byId.end()) found = (int)g->second;
+    }
+    else if (!util::startsWith(low, s.winDir))
     {
         std::wstring stem = util::fileStem(low);
         std::wstring dir = util::parentDir(low);
         for (int level = 0; level < 4 && dir.size() > 3; ++level)
         {
             if (s.stopDirs.count(dir)) break;
+            std::wstring folder = util::fileName(dir);
+            if (folder == L"games" || folder == L"jogos") break; // bibliotecas de outras lojas: cada pasta aí dentro é um jogo
             auto d = s.byDir.find(dir);
             if (d != s.byDir.end())
             {
@@ -411,7 +471,8 @@ std::wstring name(const std::wstring& item)
         std::wstring path = item.substr(4);
         auto it = s.names.find(path);
         if (it != s.names.end()) return it->second;
-        std::wstring n = fileDescription(path);
+        std::wstring n = steamGame(path).name; // muitos jogos se descrevem com nomes internos
+        if (n.empty()) n = fileDescription(path);
         if (n.empty()) n = util::fileStem(path);
         s.names[path] = n;
         return n;
@@ -438,7 +499,9 @@ void launch(const std::wstring& item, bool admin)
 {
     if (item.empty()) return;
     bumpUsage(item);
-    if (util::startsWith(item, L"app:"))
+    if (util::startsWith(item, L"app:") && util::startsWith(item.substr(4), kSteamGame))
+        execute(item.substr(4), L"", L"", false); // quem abre é a Steam
+    else if (util::startsWith(item, L"app:"))
         execute(L"shell:AppsFolder\\" + item.substr(4), L"", L"", admin);
     else if (util::startsWith(item, L"exe:") || util::startsWith(item, L"file:"))
     {

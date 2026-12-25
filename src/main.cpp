@@ -527,6 +527,12 @@ void command(const std::wstring& cmd)
     }
     else if (!g_options.dev)
         return; // o resto são comandos de teste
+    else if (util::startsWith(cmd, L"who:"))
+    {
+        auto* a = apps::findByExe(cmd.substr(4));
+        std::wstring item = a ? apps::itemId(*a) : L"exe:" + cmd.substr(4);
+        util::log(L"quem: %s = %s", item.c_str(), apps::name(item).c_str());
+    }
     else if (cmd == L"report")
         util::log(L"relato: %s", report::create(util::dataDir()).c_str());
     else if (cmd == L"report:ask")
