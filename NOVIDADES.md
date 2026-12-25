@@ -1,5 +1,9 @@
 # Novidades
 
+## 2.1.4
+
+- Corrigido: jogos em tela cheia, como o Valorant, minimizavam sozinhos
+
 ## 2.1.3
 
 - Corrigido: jogos da Steam ficavam juntos com o ícone da Steam no Dock
