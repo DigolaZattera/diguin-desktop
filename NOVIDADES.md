@@ -1,5 +1,9 @@
 # Novidades
 
+## 2.1.2
+
+- Corrigido: apps e navegadores piscavam ao abrir
+
 ## 2.1.1
 
 - Botão para remover o Diguin antigo, em Preferências › Sobre
