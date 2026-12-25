@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "tray.h"
+#include "wins.h"
 #include "gfx.h"
 #include "util.h"
 
@@ -365,6 +366,7 @@ LRESULT CALLBACK fakeProc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 void housekeeping()
 {
+    if (wins::gaming()) return;
     if (!g_fake) return;
     bool removed = false;
     for (auto it = g_entries.begin(); it != g_entries.end();)

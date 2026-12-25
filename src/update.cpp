@@ -219,6 +219,11 @@ std::optional<Release> readManifest(const std::string& text)
 void announce()
 {
     if (cfg().updateSeen == g_latest.version) return; // um aviso por versão
+    if (wins::gaming())
+    {
+        util::after(60000, [] { announce(); });
+        return;
+    }
     for (HMONITOR m : app::monitors())
     {
         if (wins::fullscreen(m)) continue;

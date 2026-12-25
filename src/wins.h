@@ -31,6 +31,9 @@ HWND active();                 // janela de app em foco (nulo = área de trabalh
 const std::wstring& activeApp();
 bool desktopActive();
 
+bool gaming();             // um jogo (ou vídeo) é dono da tela agora: nada de abrir, mover ou recriar janelas
+bool isGame(HWND hwnd);    // já foi vista ocupando a tela inteira, sem moldura
+void screenModeChanged();  // a resolução mudou
 bool fullscreen(HMONITOR mon);                 // há um app em tela cheia neste monitor
 bool overlaps(const RECT& area);               // alguma janela aberta cobre esta área
 

@@ -606,6 +606,7 @@ public:
             if (start_ == 0) start_ = now;
             ++frames_;
             float p = std::min(1.f, (float)((now - start_) * 1000 / ms));
+            if (wins::gaming()) p = 1; // um jogo tomou a tela: sai da frente já
             if (follow)
             {
                 if (!IsWindow(src) || !IsWindowVisible(src))
@@ -705,6 +706,7 @@ public:
                 return false;
             }
             float p = std::min(1.f, (float)((now - start_) * 1000 / ms));
+            if (wins::gaming()) p = 1; // um jogo tomou a tela: sai da frente já
             step(p);
             if (p < 1) return true;
             util::log(L"animação: %d quadros em %d ms", frames_, (int)((now - start_) * 1000));
@@ -794,9 +796,14 @@ Flight* flightOf(HWND h)
     return nullptr;
 }
 
+// Uma janela nossa por cima derruba a tela cheia exclusiva, e o jogo se minimiza. Jogos também não
+// são escondidos, calados nem fotografados.
+bool untouchable(HWND h) { return wins::gaming() || wins::isGame(h); }
+
 // corners: 1 arredondados, 0 retos, -1 pergunta à janela
 Flight* launch(HWND h, const RECT& r, const std::wstring& app, int corners = -1)
 {
+    if (untouchable(h)) return nullptr;
     int flying = 0;
     for (auto& f : g_flights) flying += f->flying && !f->dead;
     if (flying >= 4) return nullptr; // muitas ao mesmo tempo ("fechar todas"): as demais vão direto
@@ -974,7 +981,7 @@ void expire(HWND h, double born, int ms)
 void prepare(HWND h, int keepMs, bool quiet = true)
 {
     const wins::Win* w = wins::get(h);
-    if (!w || w->minimized || w->fullscreen || g_shotFor == h) return;
+    if (!w || w->minimized || w->fullscreen || g_shotFor == h || untouchable(h)) return;
     if (Flight* f = flightOf(h); f && f->flying) return; // um retrato parado é só renovado
     RECT r = frameOf(h);
     if (!worthIt(r) || coversAll(h, r)) return;
@@ -1235,7 +1242,7 @@ void opened(HWND h)
         return;
     }
     g_pending.erase(h);
-    if (!eligible(h)) return;
+    if (!eligible(h) || untouchable(h)) return;
     RECT r = frameOf(h);
     if (!worthIt(r) || coversAll(h, r)) return;
     if (!state && !animatedByWindows(h)) return; // sem moldura, o Windows a mostra de uma vez: já foi vista
@@ -1279,7 +1286,7 @@ void uncloaked(HWND h)
 
 void closed(const wins::Win& w)
 {
-    if (enabled()) hideClosing(w.hwnd);
+    if (enabled() && !untouchable(w.hwnd)) hideClosing(w.hwnd);
     g_pending.erase(w.hwnd);
     g_recent.erase(w.hwnd);
     g_shown.erase(w.hwnd);
@@ -1328,7 +1335,7 @@ void minimizing(HWND h)
     // O rastreador pode já ter visto a janela "fora da tela", que é para onde o Windows
     // leva as minimizadas: o que vale é o último lugar em que ela esteve de fato.
     RECT place = f ? f->rect : wins::lastRect(h);
-    if (!enabled() || !w || (!w->minimized && w->fullscreen) || !worthIt(place))
+    if (!enabled() || !w || (!w->minimized && w->fullscreen) || !worthIt(place) || untouchable(h))
     {
         dropWaiting(h);
         return;
@@ -1368,7 +1375,7 @@ void pressed()
     if (!enabled()) return;
     POINT pt = pointer();
     HWND h = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-    if (!h || !wins::get(h) || overButtons(h, pt)) return;
+    if (!h || !wins::get(h) || untouchable(h) || overButtons(h, pt)) return;
     // Apps de moldura própria costumam confirmar a saída num botão no meio da janela
     // (League of Legends): guarda um retrato, no máximo um a cada poucos segundos.
     static double last = 0;
@@ -1390,7 +1397,7 @@ void moved(HWND h)
 
 void zoomed(HWND h, RECT from, RECT to)
 {
-    if (!enabled() || holding(h) || !worthIt(from) || !worthIt(to)) return;
+    if (!enabled() || holding(h) || !worthIt(from) || !worthIt(to) || untouchable(h)) return;
     RECT a = monitorOf(from), b = monitorOf(to);
     if (!EqualRect(&a, &b)) return;
     // arrastando uma janela maximizada para soltá-la: ela segue o mouse, sem animação
@@ -1445,7 +1452,7 @@ void prepareClose(HWND h)
 bool minimize(HWND h, std::function<void()> act)
 {
     const wins::Win* w = wins::get(h);
-    if (!enabled() || !w || w->minimized || w->fullscreen || !worthIt(w->rect) || flightOf(h) || g_shotFor == h || locked(h)) return false;
+    if (!enabled() || !w || w->minimized || w->fullscreen || !worthIt(w->rect) || flightOf(h) || g_shotFor == h || locked(h) || untouchable(h)) return false;
     mute(h, kDiveMs + 500);
     portrait(h, [h, act](Flight* f) {
         if (!f)
@@ -1474,7 +1481,7 @@ bool minimize(HWND h, std::function<void()> act)
 bool restore(HWND h, std::function<void()> act)
 {
     const wins::Win* w = wins::get(h);
-    if (!enabled() || !w || !IsIconic(h)) return false;
+    if (!enabled() || !w || !IsIconic(h) || untouchable(h)) return false;
     if (Flight* f = flightOf(h)) // ainda estava indo para o ícone
     {
         f->finish();

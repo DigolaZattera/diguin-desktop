@@ -34,6 +34,9 @@ struct State
     bool rescanQueued = false;
     DWORD ownPid = 0;
     bool started = false;
+    std::unordered_set<HWND> games;
+    double gamingAt = -1; // quando a resposta abaixo foi calculada
+    bool gaming = false;
 };
 
 State& st()
@@ -212,6 +215,38 @@ void noteZoom(const Win& before, const Win& after)
     winanim::zoomed(after.hwnd, before.rect, after.rect);
 }
 
+bool bare(HWND h) { return (GetWindowLongPtrW(h, GWL_STYLE) & WS_CAPTION) != WS_CAPTION; }
+
+// Em tela cheia exclusiva o jogo troca a resolução só enquanto está aberto, sem gravá-la no Windows.
+bool borrowedMode(HMONITOR mon)
+{
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    DEVMODEW now{}, saved{};
+    now.dmSize = saved.dmSize = sizeof(DEVMODEW);
+    if (!GetMonitorInfoW(mon, &mi) || !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &now) || !EnumDisplaySettingsW(mi.szDevice, ENUM_REGISTRY_SETTINGS, &saved)) return false;
+    return saved.dmPelsWidth && (now.dmPelsWidth != saved.dmPelsWidth || now.dmPelsHeight != saved.dmPelsHeight);
+}
+
+// Pergunta direto ao Windows: na troca de resolução, a nossa lista de janelas ainda está atrasada.
+bool askGaming()
+{
+    auto& s = st();
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (fg && (pid == s.ownPid || isShellWindow(fg))) return false;
+    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+    if (fg && !IsIconic(fg) && bare(fg) && (isFullscreenWindow(fg, visibleRect(fg), mon) || borrowedMode(mon)))
+    {
+        s.games.insert(fg);
+        return true;
+    }
+    if (!fg && borrowedMode(mon)) return true; // no meio da troca, ninguém tem o foco
+    QUERY_USER_NOTIFICATION_STATE q{};
+    return SUCCEEDED(SHQueryUserNotificationState(&q)) && q == QUNS_RUNNING_D3D_FULL_SCREEN;
+}
+
 void updateFullscreen()
 {
     auto& s = st();
@@ -228,6 +263,8 @@ void updateFullscreen()
         if (!decided.insert(w.monitor).second) continue; // só a janela da frente decide
         fs[w.monitor] = w.fullscreen;
     }
+    s.gamingAt = -1;
+    if (gaming() && fg) fs[MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY)] = true;
     s.fullscreen = std::move(fs);
 }
 
@@ -328,6 +365,7 @@ void scan()
         next.push_back(std::move(w));
     }
     s.resolved = std::move(keep);
+    std::erase_if(s.games, [](HWND h) { return !IsWindow(h); });
     for (auto it = s.places.begin(); it != s.places.end();) it = s.resolved.count(it->first) ? std::next(it) : s.places.erase(it);
 
     bool same = next.size() == s.list.size();
@@ -446,6 +484,20 @@ bool running(const std::wstring& appId)
 HWND active() { return st().active; }
 const std::wstring& activeApp() { return st().activeApp; }
 bool desktopActive() { return st().desktop; }
+
+bool gaming()
+{
+    auto& s = st();
+    double now = util::now();
+    if (s.gamingAt >= 0 && now - s.gamingAt < 0.05) return s.gaming;
+    s.gaming = askGaming();
+    s.gamingAt = now;
+    return s.gaming;
+}
+
+bool isGame(HWND hwnd) { return st().games.count(hwnd) && bare(hwnd); }
+
+void screenModeChanged() { st().gamingAt = -1; }
 
 bool fullscreen(HMONITOR mon)
 {

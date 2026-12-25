@@ -377,7 +377,9 @@ public:
         if (fs == fullscreen_) return;
         fullscreen_ = fs;
         ShowWindow(hwnd, fs ? SW_HIDE : SW_SHOWNOACTIVATE);
-        if (!fs) SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (fs) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        positionAppBar();
     }
 
     RECT screenRect(const Rect& r) const
@@ -400,7 +402,7 @@ protected:
 
     void positionAppBar()
     {
-        if (!appbar_) return;
+        if (!appbar_ || wins::gaming()) return; // evaluate() refaz quando o jogo sair
         APPBARDATA abd{ sizeof(abd) };
         abd.hWnd = hwnd;
         abd.uEdge = ABE_TOP;

@@ -302,10 +302,18 @@ void stopShell()
 
 void displaysChanged()
 {
+    wins::screenModeChanged();
     if (g_displayQueued) return;
     g_displayQueued = true;
     util::after(450, [] {
         g_displayQueued = false;
+        if (wins::gaming())
+        {
+            // foi um jogo entrando em tela cheia: recriar a barra e o Dock por cima o derrubaria.
+            // Fica para quando ele sair, se a tela ainda estiver diferente.
+            wins::rescanSoon();
+            return displaysChanged();
+        }
         gfx::checkDevice();
         app::closeTransientPanels();
         bar::refresh();

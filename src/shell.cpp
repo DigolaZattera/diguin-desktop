@@ -113,20 +113,26 @@ void setTaskbarState(HWND bar, UINT state)
 
 void hideTaskbar();
 
+// Confere a barra daqui a pouco; com um jogo em tela cheia, só depois que ele sair.
+void verifyQuietly(UINT ms)
+{
+    if (g.verifyQueued) return;
+    g.verifyQueued = true;
+    util::after(ms, [] {
+        g.verifyQueued = false;
+        if (!g.started || !g.hidden || !cfg().hideTaskbar) return;
+        if (wins::gaming()) return verifyQuietly(500);
+        hideTaskbar();
+    });
+}
+
 void CALLBACK onShown(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD)
 {
     if (!g.hidden || idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
     if (!isTaskbar(hwnd, g.hookPid)) return;
-    showAsync(hwnd, false);
+    if (!wins::gaming()) showAsync(hwnd, false);
     // alguém mexeu na barra (o Explorer ou outro programa): confere o resto com calma
-    if (!g.verifyQueued)
-    {
-        g.verifyQueued = true;
-        util::after(600, [] {
-            g.verifyQueued = false;
-            if (g.hidden && cfg().hideTaskbar) hideTaskbar();
-        });
-    }
+    verifyQuietly(600);
 }
 
 void unhookShow()
@@ -373,6 +379,7 @@ void evaluateSuspend()
     bool fs = false;
     if (HWND a = wins::active())
         if (const wins::Win* w = wins::get(a)) fs = w->fullscreen;
+    fs = fs || wins::gaming();
     if (fs == g.suspended) return;
     g.suspended = fs;
     applyHotkeys();
@@ -561,14 +568,7 @@ void init()
             }
             // a área útil da tela mudou: se foi a barra do Windows voltando a reservar
             // espaço (alguém desligou o "ocultar automaticamente"), arruma
-            if (m == WM_SETTINGCHANGE && w == SPI_SETWORKAREA && g.started && g.hidden && !g.verifyQueued)
-            {
-                g.verifyQueued = true;
-                util::after(900, [] {
-                    g.verifyQueued = false;
-                    if (g.started && g.hidden && cfg().hideTaskbar) hideTaskbar();
-                });
-            }
+            if (m == WM_SETTINGCHANGE && w == SPI_SETWORKAREA && g.started && g.hidden) verifyQuietly(900);
             return false;
         });
         wins::onChanged([] { evaluateSuspend(); });

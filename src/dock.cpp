@@ -251,6 +251,7 @@ public:
             fullscreen_ = fs;
             ShowWindow(view_.hwnd, fs ? SW_HIDE : SW_SHOWNOACTIVATE);
             updateInputRect();
+            if (!fs) positionReserve();
         }
         if (fs) return;
         bool want = shouldAutoHide() && !hovering_ && !dragging_;
@@ -285,7 +286,7 @@ public:
 
     void positionReserve()
     {
-        if (!reserved_) return;
+        if (!reserved_ || wins::gaming()) return;
         APPBARDATA abd{ sizeof(abd) };
         abd.hWnd = input_.hwnd;
         abd.uEdge = ABE_BOTTOM;
