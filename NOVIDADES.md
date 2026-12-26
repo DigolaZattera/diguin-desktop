@@ -1,5 +1,13 @@
 # Novidades
 
+## 2.1.5
+
+- Setinha na barra: veja tudo o que está aberto, até o que ficou em segundo plano, e encerre de verdade
+- Clicar no Dock em um app com várias janelas mostra miniaturas para você escolher
+- Corrigido: janelas maximizadas piscavam e encolhiam ao abrir pelo Dock
+- Corrigido: alguns apps em segundo plano não apareciam na barra
+- Minecraft aparece com o próprio nome e ícone
+
 ## 2.1.4
 
 - Corrigido: jogos em tela cheia, como o Valorant, minimizavam sozinhos

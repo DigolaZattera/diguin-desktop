@@ -2,7 +2,7 @@
 // Quem muda isto é o publicar.cmd, na hora de lançar uma versão nova.
 #define DIGUIN_MAJOR 2
 #define DIGUIN_MINOR 1
-#define DIGUIN_PATCH 4
+#define DIGUIN_PATCH 5
 
 #define DIGUIN_STR2(x) #x
 #define DIGUIN_STR(x) DIGUIN_STR2(x)
