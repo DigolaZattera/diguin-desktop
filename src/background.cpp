@@ -39,6 +39,7 @@ struct State
     std::vector<std::function<void()>> listeners;
     std::vector<std::function<void()>> waiting; // querem saber quando a leitura terminar
     UINT_PTR timer = 0;
+    double scannedAt = -1000;
     bool scanning = false, queued = false, started = false;
 };
 
@@ -193,6 +194,7 @@ void scan(std::function<void()> then = nullptr)
     if (then) s.waiting.push_back(std::move(then));
     if (s.scanning) return;
     s.scanning = true;
+    s.scannedAt = util::now();
     util::taskWorker().run([] {
         auto procs = readProcesses();
         util::post([procs = std::move(procs)]() mutable {
@@ -223,7 +225,8 @@ void scanSoon(UINT ms)
     s.queued = true;
     util::after(ms, [] {
         st().queued = false;
-        if (!wins::gaming()) scan();
+        // com jogo ou vídeo em tela cheia, só de vez em quando (outro monitor pode estar mostrando a barra)
+        if (!wins::gaming() || util::now() - st().scannedAt > 45) scan();
     });
 }
 
