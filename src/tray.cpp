@@ -114,10 +114,11 @@ void rebuildPublic()
     g_public.clear();
     for (auto& e : g_entries)
     {
-        if (e.hidden || !e.bmp) continue;
+        if (e.hidden) continue;
         if (e.hasGuid && builtIn(e.guid)) continue;
         Icon i;
         i.key = e.key;
+        GetWindowThreadProcessId(e.hwnd, &i.pid);
         i.tip = e.tip;
         i.bmp = e.bmp;
         g_public.push_back(std::move(i));
@@ -364,10 +365,8 @@ LRESULT CALLBACK fakeProc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcW(h, m, w, l);
 }
 
-void housekeeping()
+void removeDead()
 {
-    if (wins::gaming()) return;
-    if (!g_fake) return;
     bool removed = false;
     for (auto it = g_entries.begin(); it != g_entries.end();)
     {
@@ -380,6 +379,12 @@ void housekeeping()
             ++it;
     }
     if (removed) notifySoon();
+}
+
+void housekeeping()
+{
+    if (!g_fake || wins::gaming()) return;
+    removeDead();
     // a nossa janela precisa ser a primeira "Shell_TrayWnd" da pilha
     if (FindWindowW(kTrayClass, nullptr) != g_fake) SetWindowPos(g_fake, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     // …e ocupar o mesmo lugar da verdadeira: há programas que medem a barra por ela
@@ -393,6 +398,7 @@ void housekeeping()
 
 } // namespace
 
+void sweep() { removeDead(); }
 HWND realTaskbar() { return findReal(); }
 bool active() { return g_fake != nullptr; }
 const std::vector<Icon>& icons() { return g_public; }

@@ -8,6 +8,7 @@
 #include "shell.h"
 #include "sys.h"
 #include "tray.h"
+#include "background.h"
 #include "ui.h"
 #include "update.h"
 #include "util.h"
@@ -481,8 +482,18 @@ protected:
         RECT anchor = screenRect(r);
         util::after(520, [this, gen, key, anchor, weak = alive()] {
             if (weak.expired() || gen != hintGen_ || trayHover_ != key || ui::menuOpen()) return;
-            for (auto& icon : tray::icons())
-                if (icon.key == key && !icon.tip.empty()) ui::showHint(icon.tip, anchor, false);
+            std::wstring tip;
+            if (key == INT_MIN)
+                tip = background::panelOpen() ? L"" : L"Apps abertos e em segundo plano";
+            else if (key < 0)
+            {
+                auto& lost = background::lost();
+                if (size_t i = (size_t)(-1 - key); i < lost.size()) tip = apps::name(lost[i].item);
+            }
+            else
+                for (auto& icon : tray::icons())
+                    if (icon.key == key) tip = icon.tip.empty() ? apps::name(background::itemOf(icon.pid)) : icon.tip;
+            if (!tip.empty()) ui::showHint(tip, anchor, false);
         });
     }
 
@@ -597,12 +608,47 @@ protected:
         // ---------------- bandeja
         int hoverKey = 0;
         Rect hoverRect;
-        if (tray::active())
+        if (c.trayHost)
         {
-            auto& icons = tray::icons();
             float step = ui.px(26), k = ui.px(16);
-            size_t n = std::min<size_t>(icons.size(), 18);
-            if (n > 0) rx -= ui.px(4);
+            auto appIcon = [&](const std::wstring& item, const Rect& cell) {
+                if (!ui.p) return;
+                auto bmp = apps::icon(item, (int)k, [this, weak = alive()] {
+                    if (!weak.expired()) invalidate();
+                });
+                if (bmp) ui.image(bmp.get(), Rect{ std::round(cell.cx() - k / 2), std::round(cell.cy() - k / 2), k, k });
+            };
+            auto& icons = tray::icons();
+            auto& lost = background::lost();
+            size_t n = std::min<size_t>(icons.size(), 14);
+            rx -= ui.px(4);
+            // apps com ícone que não chegou até nós: o clique abre, o botão direito mostra o menu
+            for (size_t i = 0; i < std::min<size_t>(lost.size(), 6); ++i)
+            {
+                Rect cell = take(step);
+                uint32_t id = ID("fundo", (int)std::hash<std::wstring>{}(lost[i].item));
+                if (ui.over(cell))
+                {
+                    consumed = true;
+                    hoverKey = -1 - (int)i;
+                    hoverRect = cell;
+                }
+                background::App a = lost[i];
+                highlight(cell, id, false);
+                appIcon(a.item, cell);
+                if (ui.click(cell, id))
+                {
+                    ui::hideHint();
+                    background::open(a);
+                    break;
+                }
+                if (ui.rclick(cell, id))
+                {
+                    ui::hideHint();
+                    background::menu(a, screenRect(cell));
+                    break;
+                }
+            }
             for (size_t i = 0; i < n; ++i)
             {
                 const tray::Icon& icon = icons[n - 1 - i];
@@ -643,7 +689,19 @@ protected:
                     tray::mouse(icon.key, WM_MBUTTONUP, pt);
                 }
                 highlight(cell, id, false);
-                if (icon.bmp) ui.image(icon.bmp.get(), Rect{ std::round(cell.cx() - k / 2), std::round(cell.cy() - k / 2), k, k });
+                if (icon.bmp)
+                    ui.image(icon.bmp.get(), Rect{ std::round(cell.cx() - k / 2), std::round(cell.cy() - k / 2), k, k });
+                else
+                    appIcon(background::itemOf(icon.pid), cell);
+            }
+            Rect more = take(ui.px(24));
+            if (pressed(more, ID("fundo"))) background::togglePanel(screenRect(more));
+            highlight(more, ID("fundo"), background::panelOpen());
+            ui.icon(background::panelOpen() ? L'\uE70E' : L'\uE70D', more, 10, th.text);
+            if (ui.over(more))
+            {
+                hoverKey = INT_MIN;
+                hoverRect = more;
             }
         }
         if (!ui.p) setTrayHover(hoverKey, hoverRect);

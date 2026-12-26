@@ -12,8 +12,9 @@ namespace tray {
 struct Icon
 {
     int key = 0;
+    DWORD pid = 0;
     std::wstring tip;
-    winrt::com_ptr<ID2D1Bitmap1> bmp;
+    winrt::com_ptr<ID2D1Bitmap1> bmp; // nulo: o app ainda não mandou a imagem
 };
 
 void init();
@@ -26,6 +27,9 @@ void onChanged(std::function<void()> fn);
 void mouse(int key, UINT message, POINT screen);
 // Onde o ícone está desenhado (para os apps posicionarem seus menus).
 void setRect(int key, const RECT& rc);
+
+// Tira os ícones de programas que já encerraram.
+void sweep();
 
 // A barra de tarefas verdadeira do Windows (nunca a nossa janela de escuta).
 HWND realTaskbar();

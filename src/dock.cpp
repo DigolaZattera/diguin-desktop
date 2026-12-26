@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "dock.h"
+#include "chooser.h"
 #include "app.h"
 #include "apps.h"
 #include "config.h"
@@ -860,7 +861,7 @@ private:
             if (weak.expired()) return;
             hidePending_ = false;
             if (hidden_ || hovering_ || dragging_ || !shouldAutoHide()) return;
-            if (ui::menuOpen())
+            if (ui::menuOpen() || chooser::isOpen())
             {
                 scheduleHide(); // espera o menu do dock fechar
                 return;
@@ -1054,15 +1055,17 @@ private:
                 bounce(it.id);
                 break;
             }
+            if (ws.size() > 1)
+            {
+                hideLabel();
+                chooser::toggle(it.id, itemAnchor(it)); // com várias janelas, quem escolhe é a pessoa
+                break;
+            }
+            chooser::close();
             HWND active = wins::active();
             bool appActive = !wins::desktopActive() && wins::activeApp() == it.id && active && !IsIconic(active);
             if (appActive)
-            {
-                if (ws.size() > 1)
-                    wins::activate(ws.back()->hwnd); // percorre as janelas do app
-                else
-                    wins::minimize(ws[0]->hwnd);
-            }
+                wins::minimize(ws[0]->hwnd);
             else
                 wins::activate(ws[0]->hwnd);
             break;
@@ -1393,6 +1396,9 @@ void init()
     });
     apps::onChanged([] {
         for (auto& d : g_docks) d->sync();
+    });
+    apps::onIconChanged([] {
+        for (auto& d : g_docks) d->redrawIcons();
     });
     onConfigChanged([] { refresh(); });
     gfx::onThemeChanged([] {

@@ -43,6 +43,8 @@ void rescan();
 void rescanSoon();
 
 std::wstring appOf(HWND hwnd); // a que app pertence uma janela qualquer
+std::wstring appOfProcess(DWORD pid);
+std::wstring appOfProcess(const std::wstring& aumid, const std::wstring& path, DWORD pid);
 RECT lastRect(HWND hwnd);      // último lugar em que ela esteve antes de ser minimizada
 
 void activate(HWND hwnd);

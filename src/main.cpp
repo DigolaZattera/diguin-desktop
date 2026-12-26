@@ -12,6 +12,8 @@
 #include "app.h"
 #include "apps.h"
 #include "bar.h"
+#include "background.h"
+#include "chooser.h"
 #include "config.h"
 #include "cursors.h"
 #include "dock.h"
@@ -265,6 +267,7 @@ void startShell()
     bar::init();
     if (g_launch.fresh) dock::showIntro(8000); // antes de criar: ele já nasce à mostra
     dock::init();
+    background::init();
     syncTray();
     sys::applyKeepAwake(cfg().keepAwake);
     if (!g_options.dev) shell::forgetOldDiguin();
@@ -295,6 +298,8 @@ void stopShell()
     ui::hideHint();
     tray::shutdown();
     shell::shutdown(); // a barra do Windows volta antes de qualquer outra coisa
+    background::shutdown();
+    chooser::shutdown();
     dock::shutdown();
     bar::shutdown();
     sys::applyKeepAwake(false);
@@ -475,6 +480,8 @@ void openPrefs(int page)
 void closeTransientPanels()
 {
     panels::closeAll();
+    background::closePanel();
+    chooser::close();
     spotlight::close();
     launchpad::close();
     ui::closeMenu();
@@ -496,19 +503,22 @@ static void fakeMouse(const std::wstring& args, int kind)
     if (target) GetClassNameW(target, cls, 64);
     util::log(L"mouse %d em %d,%d -> %p (%s)%s", kind, pt.x, pt.y, (void*)target, cls, pid == GetCurrentProcessId() ? L"" : L" [fora]");
     if (!target || pid != GetCurrentProcessId()) return;
-    POINT c = pt;
-    ScreenToClient(target, &c);
-    LPARAM lp = MAKELPARAM(c.x, c.y);
-    PostMessageW(target, WM_MOUSEMOVE, 0, lp);
+    // Uma mensagem por vez, com a posição refeita: o Dock cresce ao sentir o ponteiro.
+    auto send = [&](UINT m, WPARAM w) {
+        POINT c = pt;
+        ScreenToClient(target, &c);
+        SendMessageW(target, m, w, MAKELPARAM(c.x, c.y));
+    };
+    send(WM_MOUSEMOVE, 0);
     if (kind == 1)
     {
-        PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, lp);
-        PostMessageW(target, WM_LBUTTONUP, 0, lp);
+        send(WM_LBUTTONDOWN, MK_LBUTTON);
+        send(WM_LBUTTONUP, 0);
     }
     else if (kind == 2)
     {
-        PostMessageW(target, WM_RBUTTONDOWN, MK_RBUTTON, lp);
-        PostMessageW(target, WM_RBUTTONUP, 0, lp);
+        send(WM_RBUTTONDOWN, MK_RBUTTON);
+        send(WM_RBUTTONUP, 0);
     }
     else if (kind == 3 && parts.size() > 2)
         PostMessageW(target, WM_MOUSEWHEEL, MAKEWPARAM(0, _wtoi(parts[2].c_str()) * 120), MAKELPARAM(pt.x, pt.y));
@@ -641,6 +651,28 @@ void command(const std::wstring& cmd)
             if (parts[1] == L"close") wins::close(h);
             if (parts[1] == L"zoom") wins::toggleMaximize(h);
             if (parts[1] == L"open") winanim::opened(h);
+            break;
+        }
+    }
+    else if (cmd == L"box")
+    {
+        // a caixa de apps abertos, ancorada no relógio (testes)
+        RECT a{};
+        if (bar::clockAnchor(cursorMonitor(), a)) background::togglePanel(a);
+    }
+    else if (util::startsWith(cmd, L"choose:") || util::startsWith(cmd, L"end:"))
+    {
+        // pelo começo do título de uma das janelas
+        std::wstring title = cmd.substr(cmd.find(L':') + 1);
+        for (auto& w : wins::list())
+        {
+            if (!util::startsWith(w.title, title)) continue;
+            std::wstring item = w.appId;
+            RECT a{};
+            if (cmd[0] == L'e')
+                background::quit(item);
+            else if (dock::iconRect(item, a))
+                chooser::toggle(item, a);
             break;
         }
     }

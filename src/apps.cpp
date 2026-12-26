@@ -33,6 +33,10 @@ struct State
     std::vector<std::function<void()>> listeners;
     std::map<std::pair<std::wstring, int>, IconEntry> icons;
     std::unordered_map<std::wstring, std::wstring> names;
+    std::unordered_set<std::wstring> unknown;
+    std::unordered_map<std::wstring, HWND> hosts;         // item em Java → janela que o representa
+    std::unordered_map<std::wstring, gfx::Pixels> hostIcons;
+    std::vector<std::function<void()>> iconListeners;
 };
 
 State& st()
@@ -495,6 +499,61 @@ std::wstring pathOf(const std::wstring& item)
     return L"";
 }
 
+void unknownExe(const std::wstring& path)
+{
+    auto& s = st();
+    std::wstring low = util::lower(path);
+    if (!s.ready || util::startsWith(low, s.winDir) || !s.unknown.insert(low).second) return;
+    if (util::now() - s.loadedAt > 20) refresh(true);
+}
+
+void onIconChanged(std::function<void()> fn) { st().iconListeners.push_back(std::move(fn)); }
+
+static void fetchWindowIcon(const std::wstring& item, HWND hwnd)
+{
+    util::taskWorker().run([item, hwnd] {
+        DWORD_PTR icon = 0;
+        for (WPARAM kind : { (WPARAM)ICON_BIG, (WPARAM)ICON_SMALL2 })
+            if (!icon) SendMessageTimeoutW(hwnd, WM_GETICON, kind, 0, SMTO_ABORTIFHUNG, 300, &icon);
+        if (!icon) icon = GetClassLongPtrW(hwnd, GCLP_HICON);
+        HICON copy = icon ? CopyIcon(reinterpret_cast<HICON>(icon)) : nullptr;
+        if (!copy) return;
+        gfx::Pixels px = gfx::pixelsFromHICON(copy);
+        DestroyIcon(copy);
+        if (!px.ok()) return;
+        px = cropSquare(px, contentBounds(px));
+        util::post([item, px = std::move(px)]() mutable {
+            auto& s = st();
+            auto& old = s.hostIcons[item];
+            if (old.w == px.w && old.h == px.h && old.data == px.data) return;
+            old = std::move(px);
+            std::erase_if(s.icons, [&](auto& e) { return e.first.first == item && !e.second.loading; });
+            auto copy = s.iconListeners;
+            for (auto& fn : copy) fn();
+        });
+    });
+}
+
+void adoptWindow(const std::wstring& item, HWND hwnd, const std::wstring& title)
+{
+    if (!util::startsWith(item, L"exe:") || title.empty()) return;
+    std::wstring stem = util::lower(util::fileStem(item));
+    if (stem != L"javaw" && stem != L"java") return;
+    auto& s = st();
+    auto& host = s.hosts[item];
+    if (host != hwnd && IsWindow(host) && IsWindowVisible(host)) return;
+    // "Minecraft* 1.20.1 - Um jogador" → "Minecraft 1.20.1"
+    std::wstring n = util::trim(util::replaceAll(title.substr(0, title.find(L" - ")), L"*", L""));
+    if (!n.empty()) s.names[item.substr(4)] = n;
+    if (host == hwnd) return;
+    host = hwnd;
+    // o jogo costuma trocar o próprio ícone enquanto carrega
+    for (UINT ms : { 1u, 2500u, 9000u })
+        util::after(ms, [item, hwnd] {
+            if (IsWindow(hwnd)) fetchWindowIcon(item, hwnd);
+        });
+}
+
 void launch(const std::wstring& item, bool admin)
 {
     if (item.empty()) return;
@@ -549,6 +608,7 @@ com_ptr<ID2D1Bitmap1> icon(const std::wstring& item, int sizePx, std::function<v
     auto key = std::make_pair(item, sizePx);
     IconEntry& e = s.icons[key];
     if (e.bmp || e.failed) return e.bmp;
+    if (auto own = s.hostIcons.find(item); own != s.hostIcons.end() && !e.loading) return e.bmp = gfx::bitmapFromPixels(own->second);
     if (readyFn) e.waiters.push_back(std::move(readyFn));
     if (!e.loading)
     {

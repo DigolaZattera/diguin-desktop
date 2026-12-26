@@ -1553,7 +1553,7 @@ bool restore(HWND h, std::function<void()> act)
         auto step = std::make_shared<std::function<void(int)>>();
         *step = [h, step](int tries) {
             util::after(tries == 0 ? 30 : 25, [h, step, tries] {
-                if (flightOf(h) && IsWindow(h) && IsIconic(h) && tries < 16) return (*step)(tries + 1);
+                if (flightOf(h) && IsWindow(h) && IsIconic(h) && tries < 60) return (*step)(tries + 1);
                 util::after(45, [h] {
                     if (Flight* f = flightOf(h)) f->finish();
                 });

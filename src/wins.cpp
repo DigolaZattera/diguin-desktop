@@ -124,6 +124,17 @@ std::wstring windowAumid(HWND h)
     return id;
 }
 
+std::wstring itemFor(const std::wstring& aumid, const std::wstring& path, DWORD pid)
+{
+    if (!aumid.empty() && apps::find(aumid)) return L"app:" + aumid;
+    if (path.empty()) return aumid.empty() ? util::format(L"pid:%u", pid) : L"app:" + aumid;
+    if (auto* a = apps::findByExe(path)) return apps::itemId(*a);
+    if (util::iequals(util::fileName(path), L"explorer.exe") && apps::find(L"Microsoft.Windows.Explorer")) return L"app:Microsoft.Windows.Explorer";
+    if (!aumid.empty() && aumid.find(L'!') != std::wstring::npos) return L"app:" + aumid; // app empacotado fora do catálogo
+    apps::unknownExe(path); // instalado há pouco? relê o catálogo
+    return L"exe:" + path;
+}
+
 Resolved resolve(HWND h)
 {
     Resolved r;
@@ -151,25 +162,7 @@ Resolved resolve(HWND h)
         if (!found && aumid.empty()) r.final = false;
     }
     if (aumid.empty()) aumid = processAumid(pid);
-    if (!aumid.empty() && apps::find(aumid))
-    {
-        r.appId = L"app:" + aumid;
-        return r;
-    }
-    std::wstring path = processPath(pid);
-    if (path.empty())
-    {
-        r.appId = aumid.empty() ? util::format(L"pid:%u", pid) : L"app:" + aumid;
-        return r;
-    }
-    if (auto* a = apps::findByExe(path))
-        r.appId = apps::itemId(*a);
-    else if (util::iequals(util::fileName(path), L"explorer.exe") && apps::find(L"Microsoft.Windows.Explorer"))
-        r.appId = L"app:Microsoft.Windows.Explorer";
-    else if (!aumid.empty() && aumid.find(L'!') != std::wstring::npos)
-        r.appId = L"app:" + aumid; // app empacotado fora do catálogo
-    else
-        r.appId = L"exe:" + path;
+    r.appId = itemFor(aumid, processPath(pid), pid);
     return r;
 }
 
@@ -361,6 +354,7 @@ void scan()
         w.pid = r.pid;
         keep[h] = r;
         fill(w);
+        apps::adoptWindow(w.appId, h, w.title);
         if (!w.minimized && w.rect.left > -30000) s.places[h] = w.rect;
         next.push_back(std::move(w));
     }
@@ -537,6 +531,10 @@ void rescanSoon()
     });
 }
 
+std::wstring appOfProcess(DWORD pid) { return itemFor(processAumid(pid), processPath(pid), pid); }
+
+std::wstring appOfProcess(const std::wstring& aumid, const std::wstring& path, DWORD pid) { return itemFor(aumid, path, pid); }
+
 bool isOurs(HWND hwnd)
 {
     if (!hwnd) return false;
@@ -573,28 +571,41 @@ RECT lastRect(HWND hwnd)
     return r;
 }
 
-static void activateNow(HWND hwnd)
+static void bringToFront(HWND hwnd)
 {
-    if (!hwnd || !IsWindow(hwnd)) return;
-    bool deaf = IsIconic(hwnd) && !ShowWindowAsync(hwnd, SW_RESTORE) && GetLastError() == ERROR_ACCESS_DENIED;
     // janelas com diálogo modal aberto: ativa o diálogo
     HWND target = GetLastActivePopup(hwnd);
     if (!target || !IsWindowVisible(target)) target = hwnd;
     SetForegroundWindow(target);
-    if (GetForegroundWindow() != target)
+    if (GetForegroundWindow() == target) return;
+    HWND fg = GetForegroundWindow();
+    DWORD other = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, me = GetCurrentThreadId();
+    if (other && other != me && AttachThreadInput(other, me, TRUE))
     {
-        HWND fg = GetForegroundWindow();
-        DWORD other = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, me = GetCurrentThreadId();
-        if (other && other != me && AttachThreadInput(other, me, TRUE))
-        {
-            BringWindowToTop(target);
-            SetForegroundWindow(target);
-            AttachThreadInput(other, me, FALSE);
-        }
-        if (GetForegroundWindow() != target) SwitchToThisWindow(target, TRUE);
+        BringWindowToTop(target);
+        SetForegroundWindow(target);
+        AttachThreadInput(other, me, FALSE);
     }
-    // programas de administrador recusam o pedido direto, mas atendem a este
-    if (deaf) SwitchToThisWindow(target, TRUE);
+    // Com a janela ainda minimizada, SwitchToThisWindow manda "restaurar" mais uma vez: se ela
+    // já estiver voltando maximizada, o segundo pedido a encolhe.
+    if (GetForegroundWindow() != target && !IsIconic(target)) SwitchToThisWindow(target, TRUE);
+}
+
+static void waitRestored(HWND hwnd, int tries)
+{
+    if (!IsWindow(hwnd)) return;
+    if (IsIconic(hwnd) && tries < 150) return util::after(10, [hwnd, tries] { waitRestored(hwnd, tries + 1); });
+    bringToFront(hwnd);
+}
+
+static void activateNow(HWND hwnd)
+{
+    if (!hwnd || !IsWindow(hwnd)) return;
+    if (!IsIconic(hwnd)) return bringToFront(hwnd);
+    if (!ShowWindowAsync(hwnd, SW_RESTORE) && GetLastError() == ERROR_ACCESS_DENIED)
+        return SwitchToThisWindow(hwnd, TRUE); // programas de administrador recusam o pedido direto, mas atendem a este
+    SetForegroundWindow(hwnd);
+    waitRestored(hwnd, 0);
 }
 
 void activate(HWND hwnd)

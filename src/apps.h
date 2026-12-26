@@ -31,6 +31,10 @@ void onChanged(std::function<void()> fn);
 std::wstring itemId(const App& a); // "app:<id>"
 std::wstring name(const std::wstring& item);
 std::wstring pathOf(const std::wstring& item); // caminho no disco, quando existe
+void unknownExe(const std::wstring& path);     // programa fora do catálogo: talvez instalado há pouco
+// Minecraft e outros programas em Java rodam todos no mesmo javaw.exe: o nome e o ícone vêm da janela.
+void adoptWindow(const std::wstring& item, HWND hwnd, const std::wstring& title);
+void onIconChanged(std::function<void()> fn);
 
 void launch(const std::wstring& item, bool admin = false);
 void openLocation(const std::wstring& item);
