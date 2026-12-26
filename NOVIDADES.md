@@ -1,5 +1,9 @@
 # Novidades
 
+## 2.1.6
+
+- Corrigido: com vídeo ou jogo em tela cheia, alguns apps em segundo plano demoravam a aparecer na barra
+
 ## 2.1.5
 
 - Setinha na barra: veja tudo o que está aberto, até o que ficou em segundo plano, e encerre de verdade
