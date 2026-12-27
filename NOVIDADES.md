@@ -1,5 +1,11 @@
 # Novidades
 
+## 2.1.8
+
+- Corrigido: a janela ficava preta por um instante ao voltar do Dock
+- Corrigido: janelas piscavam ao abrir com um vídeo em tela cheia no navegador
+- Corrigido: a barra do Windows aparecia e sumia rapidamente com um vídeo em tela cheia
+
 ## 2.1.7
 
 - Ícones refeitos em alta resolução, sem borda branca nem serrilhado, no Dock, na barra, na caixa de apps, no Launchpad e no Spotlight
