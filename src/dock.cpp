@@ -289,7 +289,7 @@ public:
 
     void positionReserve()
     {
-        if (!reserved_ || wins::gaming()) return;
+        if (!reserved_ || wins::playing()) return;
         APPBARDATA abd{ sizeof(abd) };
         abd.hWnd = input_.hwnd;
         abd.uEdge = ABE_BOTTOM;

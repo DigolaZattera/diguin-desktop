@@ -403,7 +403,7 @@ protected:
 
     void positionAppBar()
     {
-        if (!appbar_ || wins::gaming()) return; // evaluate() refaz quando o jogo sair
+        if (!appbar_ || wins::playing()) return; // evaluate() refaz quando o jogo sair
         APPBARDATA abd{ sizeof(abd) };
         abd.hWnd = hwnd;
         abd.uEdge = ABE_TOP;

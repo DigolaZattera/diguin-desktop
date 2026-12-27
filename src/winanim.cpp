@@ -415,7 +415,7 @@ bool worthIt(const RECT& r)
 {
     if (r.right - r.left < 160 || r.bottom - r.top < 100) return false;
     HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
-    return mon && !wins::fullscreen(mon);
+    return mon && !wins::gameOn(mon);
 }
 
 bool coversAll(HWND h, const RECT& r)
@@ -606,7 +606,7 @@ public:
             if (start_ == 0) start_ = now;
             ++frames_;
             float p = std::min(1.f, (float)((now - start_) * 1000 / ms));
-            if (wins::gaming()) p = 1; // um jogo tomou a tela: sai da frente já
+            if (wins::playing()) p = 1; // um jogo tomou a tela: sai da frente já
             if (follow)
             {
                 if (!IsWindow(src) || !IsWindowVisible(src))
@@ -706,7 +706,7 @@ public:
                 return false;
             }
             float p = std::min(1.f, (float)((now - start_) * 1000 / ms));
-            if (wins::gaming()) p = 1; // um jogo tomou a tela: sai da frente já
+            if (wins::playing()) p = 1; // um jogo tomou a tela: sai da frente já
             step(p);
             if (p < 1) return true;
             util::log(L"animação: %d quadros em %d ms", frames_, (int)((now - start_) * 1000));
@@ -798,7 +798,7 @@ Flight* flightOf(HWND h)
 
 // Uma janela nossa por cima derruba a tela cheia exclusiva, e o jogo se minimiza. Jogos também não
 // são escondidos, calados nem fotografados.
-bool untouchable(HWND h) { return wins::gaming() || wins::isGame(h); }
+bool untouchable(HWND h) { return wins::playing() || wins::isGame(h); }
 
 // corners: 1 arredondados, 0 retos, -1 pergunta à janela
 Flight* launch(HWND h, const RECT& r, const std::wstring& app, int corners = -1)
@@ -1478,6 +1478,45 @@ bool minimize(HWND h, std::function<void()> act)
     return true;
 }
 
+// tudo da mesma cor: ou o app ainda não desenhou nada, ou a janela é mesmo lisa
+bool flat(const gfx::Pixels& px)
+{
+    auto* p = reinterpret_cast<const uint32_t*>(px.data.data());
+    // o miolo: a borda e os cantos mostram o que está atrás
+    int x0 = px.w / 16, y0 = px.h / 16, dx = std::max(1, px.w / 48), dy = std::max(1, px.h / 48);
+    uint32_t first = p[(size_t)y0 * px.w + x0];
+    for (int y = y0; y < px.h - y0; y += dy)
+        for (int x = x0; x < px.w - x0; x += dx)
+        {
+            uint32_t c = p[(size_t)y * px.w + x];
+            for (int i = 0; i < 24; i += 8)
+                if (std::abs((int)(c >> i & 255) - (int)(first >> i & 255)) > 6) return false;
+        }
+    return true;
+}
+
+// Tira a foto da frente assim que a janela de verdade estiver no lugar e desenhada.
+void uncover(HWND h, double born, RECT r, bool plain, double since)
+{
+    auto again = [=] { util::after(20, [=] { uncover(h, born, r, plain, since); }); };
+    auto leave = [=] {
+        util::after(45, [=] {
+            if (Flight* f = flightOf(h); f && f->born == born) f->finish();
+        });
+    };
+    Flight* f = flightOf(h);
+    if (!f || f->born != born) return;
+    double waited = util::now() - since;
+    if (!IsWindow(h) || waited > 1.5) return leave();
+    if (IsIconic(h)) return again();
+    if (plain || waited > 0.7) return leave();
+    util::taskWorker().run([=] {
+        auto px = photograph(h, r, false); // vazia quando está toda preta
+        bool drawn = px.ok() && !flat(px);
+        util::post([=] { drawn ? leave() : again(); });
+    });
+}
+
 bool restore(HWND h, std::function<void()> act)
 {
     const wins::Win* w = wins::get(h);
@@ -1547,20 +1586,28 @@ bool restore(HWND h, std::function<void()> act)
         });
         return true;
     }
+    // A imagem viva fica preta entre a janela voltar e o app desenhar o primeiro quadro (navegadores
+    // demoram mais). Por isso ela vira uma foto parada antes, que só sai com a janela já desenhada.
     f->run(true, kEmergeMs, kEmerge, [h, act] {
-        act();
-        // sai de cena assim que a janela de verdade estiver no lugar
-        auto step = std::make_shared<std::function<void(int)>>();
-        *step = [h, step](int tries) {
-            util::after(tries == 0 ? 30 : 25, [h, step, tries] {
-                if (flightOf(h) && IsWindow(h) && IsIconic(h) && tries < 60) return (*step)(tries + 1);
-                util::after(45, [h] {
-                    if (Flight* f = flightOf(h)) f->finish();
+        Flight* f = flightOf(h);
+        if (!f) return act();
+        RECT r = f->rect;
+        double born = f->born;
+        util::taskWorker().run([=] {
+            DwmFlush(); // o último quadro do voo já está na tela
+            auto px = std::make_shared<gfx::Pixels>(grab(r));
+            bool plain = !px->ok() || flat(*px);
+            util::post([=] {
+                Flight* f = flightOf(h);
+                bool covered = f && f->born == born && px->ok() && f->useSnapshot(*px);
+                util::after(covered ? 34 : 0, [=] {
+                    Flight* f = flightOf(h);
+                    if (covered && f && f->born == born) f->freeze();
+                    act();
+                    uncover(h, born, r, plain || !covered, util::now());
                 });
-                *step = nullptr;
             });
-        };
-        (*step)(0);
+        });
     });
     return true;
 }

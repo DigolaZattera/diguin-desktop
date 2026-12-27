@@ -37,6 +37,8 @@ struct State
     std::unordered_set<HWND> games;
     double gamingAt = -1; // quando a resposta abaixo foi calculada
     bool gaming = false;
+    std::unordered_set<HMONITOR> videoOn; // monitores cuja tela cheia é de um navegador
+    bool video = false; // quem tomou a tela é um navegador
 };
 
 State& st()
@@ -222,21 +224,32 @@ bool borrowedMode(HMONITOR mon)
     return saved.dmPelsWidth && (now.dmPelsWidth != saved.dmPelsWidth || now.dmPelsHeight != saved.dmPelsHeight);
 }
 
+// Navegadores (e apps feitos com eles) nunca usam a tela cheia exclusiva nem se minimizam ao perder o
+// foco: uma janela por cima do vídeo não derruba nada.
+bool browserWindow(HWND h)
+{
+    std::wstring cls = className(h);
+    return cls == L"Chrome_WidgetWin_1" || cls == L"MozillaWindowClass";
+}
+
 // Pergunta direto ao Windows: na troca de resolução, a nossa lista de janelas ainda está atrasada.
 bool askGaming()
 {
     auto& s = st();
+    s.video = false;
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (fg) GetWindowThreadProcessId(fg, &pid);
     if (fg && (pid == s.ownPid || isShellWindow(fg))) return false;
     HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
-    if (fg && !IsIconic(fg) && bare(fg) && (isFullscreenWindow(fg, visibleRect(fg), mon) || borrowedMode(mon)))
+    bool borrowed = borrowedMode(mon);
+    if (fg && !IsIconic(fg) && bare(fg) && (isFullscreenWindow(fg, visibleRect(fg), mon) || borrowed))
     {
+        s.video = !borrowed && browserWindow(fg);
         s.games.insert(fg);
         return true;
     }
-    if (!fg && borrowedMode(mon)) return true; // no meio da troca, ninguém tem o foco
+    if (!fg && borrowed) return true; // no meio da troca, ninguém tem o foco
     QUERY_USER_NOTIFICATION_STATE q{};
     return SUCCEEDED(SHQueryUserNotificationState(&q)) && q == QUNS_RUNNING_D3D_FULL_SCREEN;
 }
@@ -245,7 +258,7 @@ void updateFullscreen()
 {
     auto& s = st();
     std::unordered_map<HMONITOR, bool> fs;
-    std::unordered_set<HMONITOR> decided;
+    std::unordered_set<HMONITOR> decided, videos;
     HWND fg = GetForegroundWindow();
     HWND fgRoot = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;
     for (auto& w : s.list)
@@ -256,9 +269,19 @@ void updateFullscreen()
         if (w.topmost && !(w.fullscreen && (w.hwnd == fg || w.hwnd == fgRoot))) continue;
         if (!decided.insert(w.monitor).second) continue; // só a janela da frente decide
         fs[w.monitor] = w.fullscreen;
+        if (w.fullscreen && browserWindow(w.hwnd)) videos.insert(w.monitor);
     }
     s.gamingAt = -1;
-    if (gaming() && fg) fs[MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY)] = true;
+    if (gaming() && fg)
+    {
+        HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+        fs[mon] = true;
+        if (s.video)
+            videos.insert(mon);
+        else
+            videos.erase(mon);
+    }
+    s.videoOn = std::move(videos);
     s.fullscreen = std::move(fs);
 }
 
@@ -489,6 +512,10 @@ bool gaming()
     s.gamingAt = now;
     return s.gaming;
 }
+
+bool gameOn(HMONITOR mon) { return fullscreen(mon) && !st().videoOn.count(mon); }
+
+bool playing() { return gaming() && !st().video; }
 
 bool isGame(HWND hwnd) { return st().games.count(hwnd) && bare(hwnd); }
 

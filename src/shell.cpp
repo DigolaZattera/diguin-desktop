@@ -121,7 +121,7 @@ void verifyQuietly(UINT ms)
     util::after(ms, [] {
         g.verifyQueued = false;
         if (!g.started || !g.hidden || !cfg().hideTaskbar) return;
-        if (wins::gaming()) return verifyQuietly(500);
+        if (wins::playing()) return verifyQuietly(500);
         hideTaskbar();
     });
 }
@@ -130,7 +130,7 @@ void CALLBACK onShown(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChi
 {
     if (!g.hidden || idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
     if (!isTaskbar(hwnd, g.hookPid)) return;
-    if (!wins::gaming()) showAsync(hwnd, false);
+    if (!wins::playing()) showAsync(hwnd, false); // com jogo não se mexe em nada; vídeo de navegador pode
     // alguém mexeu na barra (o Explorer ou outro programa): confere o resto com calma
     verifyQuietly(600);
 }
