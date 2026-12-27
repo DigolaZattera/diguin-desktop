@@ -1,5 +1,11 @@
 # Novidades
 
+## 2.1.7
+
+- Ícones refeitos em alta resolução, sem borda branca nem serrilhado, no Dock, na barra, na caixa de apps, no Launchpad e no Spotlight
+- Corrigido: o Diguin não prende mais o Alt+Espaço, o que podia impedir outros programas (como o Skydive) de abrir
+- Corrigido: nomes errados e repetidos na caixa de apps
+
 ## 2.1.6
 
 - Corrigido: com vídeo ou jogo em tela cheia, alguns apps em segundo plano demoravam a aparecer na barra
