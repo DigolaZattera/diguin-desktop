@@ -443,7 +443,8 @@ protected:
             if (ending) sub = L"Encerrando…";
             if (a.windows && sub.empty())
                 if (auto ws = wins::ofApp(a.item); ws.size() > 1) sub = util::format(L"%d janelas", (int)ws.size());
-            if (sub.empty() || sub == name)
+            sub = util::trim(sub);
+            if (sub.empty() || util::iequals(sub, util::trim(name)))
                 ui.text(name, Rect{ tx, r.y, tw, r.h }, 13, th.text, gfx::Medium);
             else
             {

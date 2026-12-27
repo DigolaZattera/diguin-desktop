@@ -347,7 +347,7 @@ protected:
             c.winKeySpotlight = !c.winKeySpotlight;
             changed();
         }
-        if (f.toggle(ID("altspace"), L"Alt + Espaço abre o Spotlight", shell::altSpaceOk() ? L"" : L"Outro programa já está usando este atalho.", c.altSpaceSpotlight))
+        if (f.toggle(ID("altspace"), L"Alt + Espaço abre o Spotlight", shell::altSpaceOk() ? L"" : L"Outro programa está usando este atalho, então ele fica com o outro programa.", c.altSpaceSpotlight))
         {
             c.altSpaceSpotlight = !c.altSpaceSpotlight;
             changed();

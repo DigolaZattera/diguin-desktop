@@ -18,6 +18,7 @@ void explorerRestarted(); // o Explorer voltou: reaplica
 bool taskbarHidden();
 // Altura ocupada pela barra do Windows na borda de baixo do monitor (0 se oculta).
 int taskbarInset(HMONITOR mon);
+void testKey(DWORD vk, bool down); // testes: passa uma tecla pelo gancho sem tocar no teclado
 bool altSpaceOk(); // falso se outro programa ficou com o Alt+Espaço
 bool winKeyOk();   // falso se não foi possível observar a tecla Windows
 

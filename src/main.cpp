@@ -545,6 +545,8 @@ void command(const std::wstring& cmd)
     }
     else if (!g_options.dev)
         return; // o resto são comandos de teste
+    else if (util::startsWith(cmd, L"alt:"))
+        shell::testKey(VK_LMENU, cmd == L"alt:1");
     else if (util::startsWith(cmd, L"who:"))
     {
         auto* a = apps::findByExe(cmd.substr(4));

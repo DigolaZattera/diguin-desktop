@@ -172,21 +172,21 @@ void install(std::vector<App> list)
         if (fn) fn();
 }
 
-// Recorta as bordas transparentes para que todos os ícones ocupem o mesmo quadrado.
-RECT contentBounds(const gfx::Pixels& px)
+// Onde está o desenho dentro da imagem. margin ignora uma faixa junto à borda.
+RECT contentBounds(const gfx::Pixels& px, int margin = 0)
 {
     int minX = px.w, minY = px.h, maxX = -1, maxY = -1;
-    for (int y = 0; y < px.h; ++y)
+    for (int y = margin; y < px.h - margin; ++y)
     {
         const uint8_t* row = px.data.data() + (size_t)y * px.w * 4;
-        for (int x = 0; x < px.w; ++x)
+        for (int x = margin; x < px.w - margin; ++x)
         {
             if (row[x * 4 + 3] > 14)
             {
-                if (x < minX) minX = x;
-                if (x > maxX) maxX = x;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
+                minX = std::min(minX, x);
+                maxX = std::max(maxX, x);
+                minY = std::min(minY, y);
+                maxY = std::max(maxY, y);
             }
         }
     }
@@ -194,24 +194,53 @@ RECT contentBounds(const gfx::Pixels& px)
     return RECT{ minX, minY, maxX + 1, maxY + 1 };
 }
 
-gfx::Pixels cropSquare(const gfx::Pixels& px, const RECT& b)
+// Tira as bordas transparentes (todos os ícones ocupam o mesmo quadrado) e entrega no tamanho exato pedido.
+gfx::Pixels fit(const gfx::Pixels& px, int size)
 {
-    int side = std::max(b.right - b.left, b.bottom - b.top);
-    if (side >= px.w && side >= px.h) return px;
-    int cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
-    int x0 = cx - side / 2, y0 = cy - side / 2;
-    gfx::Pixels out;
-    out.w = out.h = side;
-    out.data.assign((size_t)side * side * 4, 0);
-    for (int y = 0; y < side; ++y)
+    if (!px.ok()) return {};
+    RECT b = contentBounds(px);
+    float side = (float)std::max(b.right - b.left, b.bottom - b.top);
+    if (px.w >= 128)
     {
-        int sy = y0 + y;
-        if (sy < 0 || sy >= px.h) continue;
-        int sx0 = std::max(0, x0), sx1 = std::min(px.w, x0 + side);
-        if (sx1 <= sx0) continue;
-        memcpy(out.data.data() + ((size_t)y * side + (sx0 - x0)) * 4, px.data.data() + ((size_t)sy * px.w + sx0) * 4, (size_t)(sx1 - sx0) * 4);
+        // Programa sem versão grande do ícone: o Windows devolve o desenho pequeno no meio de um
+        // quadro vazio, às vezes com uma moldura em volta. Fica só o desenho.
+        RECT in = contentBounds(px, 4);
+        float inner = (float)std::max(in.right - in.left, in.bottom - in.top);
+        if (inner < px.w * 0.45f)
+        {
+            b = in;
+            side = inner;
+        }
     }
-    return out;
+    gfx::Pixels src;
+    const gfx::Pixels* from = &px;
+    float cx = (b.left + b.right) / 2.f, cy = (b.top + b.bottom) / 2.f;
+    if (side < size)
+    {
+        // Desenho em pixels, sem nenhuma borda suave: ampliar em blocos inteiros antes mantém o traço nítido.
+        bool hard = side <= 64;
+        for (int y = b.top; y < b.bottom && hard; ++y)
+            for (int x = b.left; x < b.right && hard; ++x)
+            {
+                uint8_t a = px.data[((size_t)y * px.w + x) * 4 + 3];
+                hard = a == 0 || a == 255;
+            }
+        if (hard)
+        {
+            int k = (int)std::ceil(size / side) + 1, w = b.right - b.left, h = b.bottom - b.top;
+            src.w = w * k;
+            src.h = h * k;
+            src.data.resize((size_t)src.w * src.h * 4);
+            for (int y = 0; y < src.h; ++y)
+                for (int x = 0; x < src.w; ++x) memcpy(&src.data[((size_t)y * src.w + x) * 4], &px.data[((size_t)(b.top + y / k) * px.w + b.left + x / k) * 4], 4);
+            from = &src;
+            side *= k;
+            cx = src.w / 2.f;
+            cy = src.h / 2.f;
+        }
+    }
+    side += 2 * side / size * 0.35f; // um fio de folga para a borda suave não ser cortada
+    return gfx::resample(*from, cx - side / 2, cy - side / 2, side, size);
 }
 
 std::wstring parsingFor(const std::wstring& item)
@@ -222,37 +251,22 @@ std::wstring parsingFor(const std::wstring& item)
     return item;
 }
 
+// Sempre parte da maior versão do ícone (256 px) e reduz: a versão pequena que o Windows
+// escolheria para cada tamanho costuma ser antiga ou mal recortada.
 gfx::Pixels loadIconPixels(const std::wstring& item, int size)
 {
+    const int kSource = 256;
     gfx::Pixels px;
     if (item == L"diguin:trash")
-        px = gfx::stockIcon(SIID_RECYCLER, std::max(size, 64));
+        px = gfx::stockIcon(SIID_RECYCLER, kSource);
     else if (item == L"diguin:trash-full")
-        px = gfx::stockIcon(SIID_RECYCLERFULL, std::max(size, 64));
+        px = gfx::stockIcon(SIID_RECYCLERFULL, kSource);
     else if (util::startsWith(item, L"stock:"))
-        px = gfx::stockIcon((SHSTOCKICONID)_wtoi(item.c_str() + 6), std::max(size, 32));
+        px = gfx::stockIcon((SHSTOCKICONID)_wtoi(item.c_str() + 6), kSource);
     else
-    {
-        std::wstring parsing = parsingFor(item);
-        px = gfx::shellIcon(parsing, size);
-        if (px.ok())
-        {
-            RECT b = contentBounds(px);
-            float f = (float)std::max(b.right - b.left, b.bottom - b.top) / (float)std::max(px.w, px.h);
-            if (f > 0.05f && f < 0.80f && size < 256)
-            {
-                int bigger = std::min(256, (int)std::ceil(size / f));
-                if (bigger > size)
-                {
-                    gfx::Pixels again = gfx::shellIcon(parsing, bigger);
-                    if (again.ok()) px = std::move(again);
-                }
-            }
-        }
-    }
-    if (!px.ok()) px = gfx::stockIcon(SIID_APPLICATION, std::max(size, 32));
-    if (px.ok()) px = cropSquare(px, contentBounds(px));
-    return px;
+        px = gfx::shellIcon(parsingFor(item), kSource);
+    if (!px.ok()) px = gfx::stockIcon(SIID_APPLICATION, kSource);
+    return fit(px, size);
 }
 
 std::wstring fileDescription(const std::wstring& path)
@@ -413,7 +427,24 @@ const App* findByExe(const std::wstring& exePath)
     if (cached != s.exeCache.end()) return cached->second < 0 ? nullptr : &s.list[cached->second];
 
     int found = -1;
-    if (low.find(L"\\steamapps\\") != std::wstring::npos)
+    if (size_t wa = low.find(L"\\windowsapps\\"); wa != std::wstring::npos)
+    {
+        // Pacote com mais de um app (o Skydive vem dentro do ChatGPT): nome_versão_arq__editor\…\Skydive.exe
+        // é o app da mesma família cujo identificador ou nome é o do executável.
+        size_t from = wa + 13, end = low.find(L'\\', from);
+        std::wstring pack = end == std::wstring::npos ? L"" : low.substr(from, end - from), stem = util::fileStem(low);
+        size_t a = pack.find(L'_'), b = pack.rfind(L'_');
+        if (a != std::wstring::npos && b > a)
+        {
+            std::wstring family = pack.substr(0, a) + pack.substr(b) + L"!";
+            for (size_t i = 0; i < s.list.size() && found < 0; ++i)
+            {
+                std::wstring id = util::lower(s.list[i].id);
+                if (util::startsWith(id, family) && (id.substr(family.size()) == stem || util::iequals(s.list[i].name, stem))) found = (int)i;
+            }
+        }
+    }
+    else if (low.find(L"\\steamapps\\") != std::wstring::npos)
     {
         // com atalho no menu Iniciar, a janela e o atalho são o mesmo ícone; sem atalho, o jogo vai por conta própria
         auto g = s.byId.find(kSteamGame + steamGame(exePath).id);
@@ -521,7 +552,6 @@ static void fetchWindowIcon(const std::wstring& item, HWND hwnd)
         gfx::Pixels px = gfx::pixelsFromHICON(copy);
         DestroyIcon(copy);
         if (!px.ok()) return;
-        px = cropSquare(px, contentBounds(px));
         util::post([item, px = std::move(px)]() mutable {
             auto& s = st();
             auto& old = s.hostIcons[item];
@@ -608,7 +638,7 @@ com_ptr<ID2D1Bitmap1> icon(const std::wstring& item, int sizePx, std::function<v
     auto key = std::make_pair(item, sizePx);
     IconEntry& e = s.icons[key];
     if (e.bmp || e.failed) return e.bmp;
-    if (auto own = s.hostIcons.find(item); own != s.hostIcons.end() && !e.loading) return e.bmp = gfx::bitmapFromPixels(own->second);
+    if (auto own = s.hostIcons.find(item); own != s.hostIcons.end() && !e.loading) return e.bmp = gfx::bitmapFromPixels(fit(own->second, sizePx));
     if (readyFn) e.waiters.push_back(std::move(readyFn));
     if (!e.loading)
     {

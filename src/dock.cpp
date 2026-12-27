@@ -37,7 +37,9 @@ struct Item
     wuc::ContainerVisual node{ nullptr };
     wuc::SpriteVisual icon{ nullptr };
     wuc::SpriteVisual dot{ nullptr };
-    gfx::Surface surface;
+    gfx::Surface surface; // no tamanho máximo da ampliação
+    gfx::Surface still;   // no tamanho exato de repouso: nítido, sem redução na hora de compor
+    bool resting = false;
     bool dotShown = false;
     int dotKind = -1;
 };
@@ -564,6 +566,7 @@ private:
             return;
         }
         it.icon.Brush(it.surface.brush());
+        it.resting = false;
         if (it.kind == Kind::App)
         {
             it.dot = comp.CreateSpriteVisual();
@@ -582,26 +585,32 @@ private:
         it.icon = nullptr;
         it.dot = nullptr;
         it.surface.reset();
+        it.still.reset();
     }
 
     void drawIcon(Item& it)
     {
-        int px = iconPx_;
-        it.surface.ensure(px, px);
+        drawIcon(it, it.surface, iconPx_);
+        drawIcon(it, it.still, (int)I_);
+    }
+
+    void drawIcon(Item& it, gfx::Surface& surface, int px)
+    {
+        surface.ensure(px, px);
         if (it.kind == Kind::Launchpad)
         {
-            it.surface.draw([&](gfx::Painter& p) { drawLaunchpadIcon(p, (float)px); });
+            surface.draw([&](gfx::Painter& p) { drawLaunchpadIcon(p, (float)px); });
             return;
         }
         std::wstring src = it.kind == Kind::Trash ? (g_trashFull ? L"diguin:trash-full" : L"diguin:trash") : it.id;
-        auto bmp = apps::icon(src, px, [this, weak = std::weak_ptr<bool>(alive_), id = it.id] {
+        int inset = std::max(1, (int)std::lround(px * 0.04f));
+        auto bmp = apps::icon(src, px - 2 * inset, [this, weak = std::weak_ptr<bool>(alive_), id = it.id] {
             if (weak.expired()) return;
             if (Item* x = find(id)) drawIcon(*x);
         });
-        it.surface.draw([&](gfx::Painter& p) {
-            float inset = px * 0.04f;
+        surface.draw([&](gfx::Painter& p) {
             if (bmp)
-                p.bitmap(bmp.get(), D2D1::RectF(inset, inset, px - inset, px - inset));
+                p.bitmap(bmp.get(), D2D1::RectF((float)inset, (float)inset, (float)(px - inset), (float)(px - inset)));
             else
                 p.fillRound(D2D1::RectF(px * 0.14f, px * 0.14f, px * 0.86f, px * 0.86f), px * 0.2f, Color(1, 1, 1, 0.10f));
         });
@@ -722,7 +731,16 @@ private:
             float lift = bounceOffset(it, now);
             if (&it == dragItem_) lift += I_ * 0.16f;
             float top = dockTop_ + padTop_ + I_ - size - lift;
-            it.node.Offset({ left, top, 0 });
+            bool resting = std::fabs(size - I_) < 0.01f;
+            if (resting != it.resting)
+            {
+                it.resting = resting;
+                it.icon.Brush(resting ? it.still.brush() : it.surface.brush());
+            }
+            if (resting && lift == 0)
+                it.node.Offset({ std::round(left), std::round(top), 0 }); // pixel da imagem = pixel da tela
+            else
+                it.node.Offset({ left, top, 0 });
             it.icon.Size({ size, size });
             if (it.dot) it.dot.Offset({ left + size / 2 - dotD_ / 2, dockTop_ + H_ - std::round(padBottom_ * 0.30f) - dotD_, 0 });
         }

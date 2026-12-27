@@ -394,8 +394,92 @@ Pixels pixelsFromHBITMAP(HBITMAP bmp)
         }
     }
     if (!anyAlpha)
+    {
         for (size_t i = 3; i < px.data.size(); i += 4) px.data[i] = 255;
+        return px;
+    }
+    // O Shell entrega os ícones com a cor "pura", sem multiplicar pela transparência; o desenho
+    // espera a cor já multiplicada. Sem esta conversão a borda suave vira um contorno claro e serrilhado.
+    // Cor maior que o alfa só existe na forma pura.
+    bool straight = false;
+    for (size_t i = 0; i < px.data.size() && !straight; i += 4)
+    {
+        uint8_t a = px.data[i + 3];
+        straight = px.data[i] > a || px.data[i + 1] > a || px.data[i + 2] > a;
+    }
+    if (straight)
+        for (size_t i = 0; i < px.data.size(); i += 4)
+        {
+            unsigned a = px.data[i + 3];
+            for (int c = 0; c < 3; ++c) px.data[i + c] = (uint8_t)((px.data[i + c] * a + 127) / 255);
+        }
     return px;
+}
+
+Pixels resample(const Pixels& src, float x0, float y0, float side, int size)
+{
+    Pixels out;
+    if (!src.ok() || size <= 0 || side <= 0) return out;
+    struct Tap
+    {
+        int first = 0;
+        std::vector<float> w;
+    };
+    // Catmull-Rom; ao reduzir, o filtro alarga junto e cada pixel de saída média toda a área que cobre
+    auto taps = [&](float origin) {
+        std::vector<Tap> t(size);
+        float scale = side / size, wide = std::max(1.f, scale);
+        for (int i = 0; i < size; ++i)
+        {
+            float c = origin + (i + 0.5f) * scale - 0.5f;
+            int a = (int)std::ceil(c - 2 * wide), b = (int)std::floor(c + 2 * wide);
+            t[i].first = a;
+            float sum = 0;
+            for (int k = a; k <= b; ++k)
+            {
+                float d = std::fabs(k - c) / wide;
+                float w = d < 1 ? (1.5f * d - 2.5f) * d * d + 1 : d < 2 ? ((-0.5f * d + 2.5f) * d - 4) * d + 2 : 0;
+                t[i].w.push_back(w);
+                sum += w;
+            }
+            if (sum != 0)
+                for (float& w : t[i].w) w /= sum;
+        }
+        return t;
+    };
+    auto tx = taps(x0), ty = taps(y0);
+    std::vector<float> mid((size_t)size * src.h * 4, 0.f);
+    for (int y = 0; y < src.h; ++y)
+    {
+        const uint8_t* row = src.data.data() + (size_t)y * src.w * 4;
+        float* o = mid.data() + (size_t)y * size * 4;
+        for (int x = 0; x < size; ++x, o += 4)
+            for (size_t k = 0; k < tx[x].w.size(); ++k)
+            {
+                int sx = tx[x].first + (int)k;
+                if (sx < 0 || sx >= src.w) continue;
+                for (int c = 0; c < 4; ++c) o[c] += row[sx * 4 + c] * tx[x].w[k];
+            }
+    }
+    out.w = out.h = size;
+    out.data.resize((size_t)size * size * 4);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+        {
+            float v[4]{};
+            for (size_t k = 0; k < ty[y].w.size(); ++k)
+            {
+                int sy = ty[y].first + (int)k;
+                if (sy < 0 || sy >= src.h) continue;
+                const float* m = mid.data() + ((size_t)sy * size + x) * 4;
+                for (int c = 0; c < 4; ++c) v[c] += m[c] * ty[y].w[k];
+            }
+            uint8_t* o = out.data.data() + ((size_t)y * size + x) * 4;
+            float a = std::clamp(v[3], 0.f, 255.f);
+            for (int c = 0; c < 3; ++c) o[c] = (uint8_t)std::lround(std::clamp(v[c], 0.f, a)); // cor nunca passa do alfa
+            o[3] = (uint8_t)std::lround(a);
+        }
+    return out;
 }
 
 Pixels pixelsFromHICON(HICON icon)
@@ -552,6 +636,18 @@ void Painter::glyph(wchar_t gch, D2D1_RECT_F r, float px, Color c)
 void Painter::bitmap(ID2D1Bitmap* bmp, D2D1_RECT_F r, float opacity)
 {
     if (!bmp) return;
+    // Imagem já no tamanho certo: encaixa nos pixels da tela e copia sem refazer a conta (que borraria).
+    D2D1_SIZE_U sz = bmp->GetPixelSize();
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);
+    bool plain = std::fabs(m._11 - 1) < 1e-4f && std::fabs(m._22 - 1) < 1e-4f && std::fabs(m._12) < 1e-4f && std::fabs(m._21) < 1e-4f;
+    if (plain && std::fabs(r.right - r.left - sz.width) < 0.75f && std::fabs(r.bottom - r.top - sz.height) < 0.75f)
+    {
+        float x = std::round(r.left + m._31) - m._31, y = std::round(r.top + m._32) - m._32;
+        D2D1_RECT_F snap{ x, y, x + sz.width, y + sz.height };
+        dc->DrawBitmap(bmp, &snap, opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr, nullptr);
+        return;
+    }
     dc->DrawBitmap(bmp, &r, opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
 }
 

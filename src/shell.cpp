@@ -31,6 +31,7 @@ const wchar_t* kMutex = L"Local\\DiguinDesktop2.Instance";
 const ULONG_PTR kInjected = 0xD16E2; // marca dos eventos de teclado que nós mesmos geramos
 const UINT kWinTapMsg = WM_APP + 61;
 const UINT kAltF4Msg = WM_APP + 62;
+const UINT kAltSpaceMsg = WM_APP + 63;
 const int kHotkeyAltSpace = 0x5D01;
 
 struct State
@@ -42,7 +43,6 @@ struct State
     HWINEVENTHOOK showHook = nullptr;
     bool retryQueued = false;
     int retries = 0;
-    bool altSpace = false, altSpaceFailed = false;
     bool suspended = false; // há um app em tela cheia em foco
     bool verifyQueued = false;
     HANDLE cleanEvent = nullptr;
@@ -243,6 +243,29 @@ HHOOK g_hook = nullptr;
 std::thread g_hookThread;
 DWORD g_hookTid = 0;
 std::atomic<bool> g_hookOn{ false };
+std::atomic<bool> g_wantWin{ false }, g_wantAlt{ false };
+std::atomic<bool> g_altTaken{ false }; // outro programa é dono do Alt+Espaço
+bool g_altHeld = false;                // só na thread do gancho: o atalho está registrado agora
+UINT_PTR g_altTimer = 0;
+
+// Alt+Espaço só fica registrado enquanto a tecla Alt está pressionada. Registrado o tempo todo ele
+// impediria outros programas de usar o mesmo atalho (o Skydive, por exemplo, desiste de abrir).
+// Se outro programa já é o dono, o registro falha e o atalho segue sendo dele.
+void holdAltSpace(bool on)
+{
+    if (on == g_altHeld) return;
+    if (on)
+    {
+        g_altHeld = RegisterHotKey(nullptr, kHotkeyAltSpace, MOD_ALT | MOD_NOREPEAT, VK_SPACE) != FALSE;
+        g_altTaken = !g_altHeld;
+        if (g_altHeld) g_altTimer = SetTimer(nullptr, 0, 1000, nullptr); // a soltura do Alt pode não chegar (Win+L)
+        return;
+    }
+    UnregisterHotKey(nullptr, kHotkeyAltSpace);
+    g_altHeld = false;
+    if (g_altTimer) KillTimer(nullptr, g_altTimer);
+    g_altTimer = 0;
+}
 HWND g_notify = nullptr;
 
 // Toque sozinho na tecla Windows: em vez do menu Iniciar, avisa a thread de UI.
@@ -258,6 +281,7 @@ LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp)
         {
             bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
             bool isWin = k->vkCode == VK_LWIN || k->vkCode == VK_RWIN;
+            if (k->vkCode == VK_LMENU || k->vkCode == VK_RMENU || k->vkCode == VK_MENU) holdAltSpace(down && g_wantAlt);
             if (isWin)
             {
                 if (down)
@@ -276,7 +300,7 @@ LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp)
                 }
                 else
                 {
-                    bool tap = g_key.winDown && g_key.alone && k->vkCode == g_key.vk && (k->time - g_key.tick) < 420;
+                    bool tap = g_wantWin && g_key.winDown && g_key.alone && k->vkCode == g_key.vk && (k->time - g_key.tick) < 420;
                     g_key.winDown = false;
                     if (tap && g_notify)
                     {
@@ -326,8 +350,25 @@ void hookThreadMain(HANDLE ready)
             if (g_hook) UnhookWindowsHookEx(g_hook);
             g_hook = nullptr;
             g_hookOn = false;
+            holdAltSpace(false);
+        }
+        else if (msg.message == WM_APP + 3)
+        {
+            KBDLLHOOKSTRUCT k{};
+            k.vkCode = (DWORD)msg.wParam;
+            k.time = GetTickCount();
+            keyProc(HC_ACTION, msg.lParam ? WM_SYSKEYDOWN : WM_SYSKEYUP, reinterpret_cast<LPARAM>(&k));
+        }
+        else if (msg.message == WM_HOTKEY && msg.wParam == (WPARAM)kHotkeyAltSpace)
+        {
+            if (g_notify) PostMessageW(g_notify, kAltSpaceMsg, 0, 0);
+        }
+        else if (msg.message == WM_TIMER && msg.wParam == g_altTimer)
+        {
+            if (GetAsyncKeyState(VK_MENU) >= 0) holdAltSpace(false);
         }
     }
+    holdAltSpace(false);
     if (g_hook) UnhookWindowsHookEx(g_hook);
     g_hook = nullptr;
     g_hookOn = false;
@@ -356,20 +397,10 @@ void stopKeyHook()
 void applyHotkeys()
 {
     bool allowed = g.started && !g.suspended && !app::options().noHooks;
-    bool wantAlt = allowed && cfg().altSpaceSpotlight;
-    if (wantAlt && !g.altSpace)
-    {
-        g.altSpace = RegisterHotKey(util::messageWindow(), kHotkeyAltSpace, MOD_ALT | MOD_NOREPEAT, VK_SPACE) != FALSE;
-        g.altSpaceFailed = !g.altSpace;
-        if (!g.altSpace) util::log(L"shell: Alt+Espaço já está em uso (%u)", GetLastError());
-    }
-    else if (!wantAlt && g.altSpace)
-    {
-        UnregisterHotKey(util::messageWindow(), kHotkeyAltSpace);
-        g.altSpace = false;
-    }
-    if (!cfg().altSpaceSpotlight) g.altSpaceFailed = false;
-    keyHook(allowed && cfg().winKeySpotlight);
+    g_wantAlt = allowed && cfg().altSpaceSpotlight;
+    g_wantWin = allowed && cfg().winKeySpotlight;
+    if (!cfg().altSpaceSpotlight) g_altTaken = false;
+    keyHook(g_wantAlt || g_wantWin);
 }
 
 // Com um jogo ou vídeo em tela cheia em foco, os atalhos saem do caminho.
@@ -550,8 +581,8 @@ void init()
     if (!g.hooked)
     {
         g.hooked = true;
-        util::addMessageHook([](UINT m, WPARAM w, LPARAM, LRESULT&) {
-            if (m == WM_HOTKEY && (int)w == kHotkeyAltSpace)
+        util::addMessageHook([](UINT m, [[maybe_unused]] WPARAM w, LPARAM, LRESULT&) {
+            if (m == kAltSpaceMsg)
             {
                 if (g.started) app::toggleSpotlight();
                 return true;
@@ -611,8 +642,6 @@ void shutdown()
 {
     if (g.started)
     {
-        if (g.altSpace) UnregisterHotKey(util::messageWindow(), kHotkeyAltSpace);
-        g.altSpace = false;
         stopKeyHook();
         restoreTaskbar();
         g.started = false;
@@ -649,7 +678,16 @@ int taskbarInset(HMONITOR mon)
     }
     return 0;
 }
-bool altSpaceOk() { return !g.altSpaceFailed; }
+void testKey(DWORD vk, bool down)
+{
+    if (!g.started && !g_hookTid)
+    {
+        g_wantAlt = true; // nos testes o shell não sobe: liga só o gancho
+        keyHook(true);
+    }
+    if (g_hookTid) PostThreadMessageW(g_hookTid, WM_APP + 3, vk, down);
+}
+bool altSpaceOk() { return !g_altTaken; }
 bool winKeyOk() { return !cfg().winKeySpotlight || g.suspended || !g.started || app::options().noHooks || g_hookOn.load(); }
 
 void taskView() { sendChord(VK_LWIN, VK_TAB); }

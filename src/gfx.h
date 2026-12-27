@@ -76,6 +76,9 @@ struct Pixels
 };
 Pixels pixelsFromHBITMAP(HBITMAP bmp);
 Pixels pixelsFromHICON(HICON icon);
+// Leva o quadrado (x0, y0, side) da origem a uma imagem size x size com filtro de qualidade.
+// O quadrado pode sair da imagem: o que falta é transparente.
+Pixels resample(const Pixels& src, float x0, float y0, float side, int size);
 Pixels pixelsFromFile(const std::wstring& path, int maxSize = 0);
 Pixels pixelsFromStream(IStream* stream, int maxSize = 0);
 Pixels shellIcon(const std::wstring& parsingName, int size);   // ícone de um item do Shell (caminho ou shell:...)

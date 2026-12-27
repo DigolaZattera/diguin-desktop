@@ -128,8 +128,9 @@ std::wstring itemFor(const std::wstring& aumid, const std::wstring& path, DWORD 
 {
     if (!aumid.empty() && apps::find(aumid)) return L"app:" + aumid;
     if (path.empty()) return aumid.empty() ? util::format(L"pid:%u", pid) : L"app:" + aumid;
-    if (auto* a = apps::findByExe(path)) return apps::itemId(*a);
+    // antes da busca por atalho: há atalhos de outros programas que apontam para o explorer.exe
     if (util::iequals(util::fileName(path), L"explorer.exe") && apps::find(L"Microsoft.Windows.Explorer")) return L"app:Microsoft.Windows.Explorer";
+    if (auto* a = apps::findByExe(path)) return apps::itemId(*a);
     if (!aumid.empty() && aumid.find(L'!') != std::wstring::npos) return L"app:" + aumid; // app empacotado fora do catálogo
     apps::unknownExe(path); // instalado há pouco? relê o catálogo
     return L"exe:" + path;
